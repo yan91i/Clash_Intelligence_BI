@@ -1,0 +1,1087 @@
+/* Clash Intelligence – Navisworks Clash BI (ECharts edition) */
+(() => {
+'use strict';
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '');
+const uniq = a => [...new Set(a)];
+const sum = a => a.reduce((s, v) => s + v, 0);
+const fmt = n => (n == null || !isFinite(n)) ? '—' : Number(n).toLocaleString('en-US', {maximumFractionDigits: 1});
+const pct = (a, b) => b ? a / b * 100 : 0;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+const PALETTE = ['#3b82f6','#14b8a6','#f59e0b','#8b5cf6','#ef4444','#22c55e','#0ea5e9','#ec4899','#64748b','#84cc16','#f97316','#6366f1','#06b6d4','#a855f7','#eab308','#10b981'];
+const STATUS_ORDER = ['New','Active','Reviewed','Approved','Resolved','Unknown'];
+const STATUS_COLOR = {Open:'#ef4444',Closed:'#22c55e',New:'#ef4444',Active:'#f59e0b',Reviewed:'#3b82f6',Approved:'#8b5cf6',Resolved:'#22c55e',Unknown:'#94a3b8'};
+const statusColor = s => STATUS_COLOR[s] || PALETTE[(s.length * 7) % PALETTE.length];
+const DIMS = {date:'Detection Date', file:'Report File', test:'Clash Test', status:'Status', d1:'Clash 1 Discipline', d2:'Clash 2 Discipline',
+  pair:'Discipline Pair', zone:'Zone / Level', group:'Clash Group', severity:'Clash Depth'};
+const FILTER_DIMS = ['date','file','test','status','d1','d2','zone','group'];
+
+/* ---------- field recognition ---------- */
+const nk = s => String(s).toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
+const ALIAS = {
+  id: ['clashid','clashguid','guid','resultguid','clashreportid','id','Clashid'],
+  name: ['clashname','name','clash','ClashName','Name'],
+  status: ['status','clashstatus','clashresultstatus','resultstatus','\u72b6\u6001'],
+  test: ['clashtest','testname','clashtestname','test','\u6d4b\u8bd5'],
+  d1: ['clash1discipline','discipline1','item1discipline','clash1','Discipline1'],
+  d2: ['clash2discipline','discipline2','item2discipline','clash2','Discipline2'],
+  zone: ['zone','zone2','zone4','zonemax2','area','level','floor','storey','gridlevel','Zone','Level'],
+  group: ['groupname','clashgroup','group','parentgroup','\u5206\u7ec4'],
+  grid: ['gridlocation','grid','gridintersection','\u8f74\u7f51'],
+  item1: ['item1','item1name','itemname1','ungroupobject1','object1'],
+  item2: ['item2','item2name','itemname2','ungroupobject2','object2'],
+  x: ['x','clashx','pointx','clashpointx','posx'], y: ['y','clashy','pointy','clashpointy','posy'], z: ['z','clashz','pointz','clashpointz','posz'],
+  dist: ['distance','clashdistance','penetration','\u6df1\u5ea6'], assigned: ['assignedto','assigned'], created: ['createddate','datefound','created']
+};
+function mapFields(rows) {
+  const heads = uniq(rows.slice(0, 50).flatMap(r => Object.keys(r)));
+  const byKey = new Map(heads.map(h => [nk(h), h]));
+  const m = {};
+  for (const [f, list] of Object.entries(ALIAS)) for (const a of list) if (byKey.has(a)) { m[f] = byKey.get(a); break; }
+  return m;
+}
+const STATUS_MAP = {new:'New',active:'Active',reviewed:'Reviewed',approved:'Approved',resolved:'Resolved',
+  '\u65b0\u5efa':'New','\u6d3b\u52a8':'Active','\u5df2\u5ba1\u9605':'Reviewed','\u5df2\u6838\u51c6':'Approved','\u5df2\u89e3\u51b3':'Resolved'};
+function normStatus(s) { s = esc(s).trim(); if (!s) return 'Unknown'; return STATUS_MAP[s.toLowerCase()] || s.charAt(0).toUpperCase() + s.slice(1); }
+const isOpen = s => s === 'New' || s === 'Active';
+const isClosed = s => s === 'Resolved';
+function splitTest(t) {
+  const m = /(.+?)\s+(?:vs\.?|v\.s\.?|against|\u5bf9)\s+(.+)/i.exec(t || '');
+  if (!m) return ['Unknown', 'Unknown'];
+  const L = m[1].trim().split(/[\s_\-]+/).filter(Boolean), R = m[2].trim().split(/[\s_\-]+/).filter(Boolean);
+  return [L[L.length - 1] || 'Unknown', R[0] || 'Unknown'];
+}
+function severity(d) {
+  if (d == null || !isFinite(d)) return 'Unknown';
+  const mm = Math.abs(d) * (Math.abs(d) < 5 ? 1000 : 1);   // metres -> mm (values < 5 assumed metres)
+  return mm < 10 ? '< 10 mm' : mm < 50 ? '10–50 mm' : mm < 100 ? '50–100 mm' : mm < 200 ? '100–200 mm' : '≥ 200 mm';
+}
+const SEV_ORDER = ['< 10 mm','10–50 mm','50–100 mm','100–200 mm','≥ 200 mm','Unknown'];
+const num = v => { const n = parseFloat(String(v ?? '').replace(/,/g, '')); return isFinite(n) ? n : null; };
+
+function flattenNavisXlsx(rows) {
+  if (!rows.length || !Object.prototype.hasOwnProperty.call(rows[0], 'name3') ||
+      !Object.prototype.hasOwnProperty.call(rows[0], 'resultstatus')) return rows;
+  const v = x => x == null ? '' : String(x).trim();
+  const out = [];
+  for (const r of rows) {
+    const grouped = Boolean(v(r.guid25));
+    const id = grouped ? v(r.guid25) : v(r.guid);
+    if (!id) continue;
+    out.push({'Clash ID':id,'Clash Name':grouped?v(r.name24):v(r.name9),
+      'Status':grouped?v(r.resultstatus27||r.status26):v(r.resultstatus||r.status10),
+      'Clash Test':v(r.name3),'Group Name':grouped?v(r.parentgroup||r.name11):'',
+      'X':grouped?r.x28:r.x,'Y':grouped?r.y29:r.y,'Z':grouped?r.z30:r.z});
+  }
+  return out;
+}
+function normalize(reports) {
+  const out = [];
+  for (const rep of reports) {
+    rep.rows = flattenNavisXlsx(rep.rows || []); rep.count = rep.rows.length;
+    const m = mapFields(rep.rows); rep.mapping = m;
+    const g = (r, f) => m[f] ? esc(r[m[f]]).trim() : '';
+    for (const r of rep.rows || []) {
+      const test = g(r, 'test') || 'Unknown';
+      const [a, b] = splitTest(test);
+      const d1 = g(r, 'd1') || a, d2 = g(r, 'd2') || b;
+      const id = g(r, 'id'), name = g(r, 'name') || id || '(no name)';
+      const dist = num(g(r, 'dist'));
+      let zone = g(r, 'zone');
+      if (!zone) { const gl = g(r, 'grid'); zone = gl.includes(':') ? gl.split(':').pop().trim() : ''; }
+      out.push({date: rep.date, file: rep.file, id, name, key: id || (test + '|' + name), status: normStatus(g(r, 'status')),
+        test, d1, d2, pair: d1 + ' × ' + d2, zone: zone || 'Unknown', group: g(r, 'group') || '(Ungrouped)', grid: g(r, 'grid'),
+        item1: g(r, 'item1'), item2: g(r, 'item2'), x: num(g(r, 'x')), y: num(g(r, 'y')), z: num(g(r, 'z')),
+        dist, severity: severity(dist), assigned: g(r, 'assigned')});
+    }
+  }
+  for (const r of out) { r.open = isOpen(r.status); r.closed = isClosed(r.status); r.valid = r.open || r.closed; }
+  return out;
+}
+
+/* ---------- state ---------- */
+const S = {reports: [], records: [], cur: [], page: 'overview', snapshot: 'latest', printing: false, sig: '',
+  F: {date:new Set(), file:new Set(), test:new Set(), status:new Set(), d1:new Set(), d2:new Set(), zone:new Set(), group:new Set(),
+      from:'', to:'', state:'all', q:''},
+  cmp: {dates:new Set(), tests:new Set(), mode:'line'}, dt: {page:0, sortKey:'date', sortDir:-1}, dirty: new Set()};
+
+function pass(r, except = []) {
+  const F = S.F;
+  for (const d of FILTER_DIMS) if (!except.includes(d) && F[d].size && !F[d].has(r[d])) return false;
+  if (!except.includes('date')) {
+    if (F.from && (r.date === 'Undated' || r.date < F.from)) return false;
+    if (F.to && (r.date === 'Undated' || r.date > F.to)) return false;
+  }
+  if (F.state === 'open' && !r.open) return false;
+  if (F.state === 'closed' && !r.closed) return false;
+  if (F.q) {
+    const q = F.q;
+    if (![r.name, r.id, r.test, r.item1, r.item2, r.grid, r.group, r.file].some(v => v && v.toLowerCase().includes(q))) return false;
+  }
+  return true;
+}
+const filteredRaw = (except = []) => S.records.filter(r => pass(r, except));
+const filtered = (except = []) => filteredRaw(except).filter(r => r.valid);
+const datesOf = R => uniq(R.map(r => r.date)).sort();
+function snapRecords(R) {
+  if (S.snapshot === 'all') return R;
+  const ds = datesOf(filteredRaw());
+  const d = S.snapshot === 'latest' ? ds[ds.length - 1] : S.snapshot;
+  return R.filter(r => r.date === d);
+}
+const snapLabel = R => S.snapshot === 'all' ? 'All Selected Dates (cumulative records)' : (S.snapshot === 'latest' ? (datesOf(R).slice(-1)[0] || '—') + ' (latest)' : S.snapshot);
+function countBy(R, key, valFn) {
+  const m = new Map();
+  for (const r of R) { const k = typeof key === 'function' ? key(r) : r[key]; m.set(k, (m.get(k) || 0) + (valFn ? valFn(r) : 1)); }
+  return m;
+}
+const sortedEntries = (m, desc = true) => [...m].sort((a, b) => desc ? b[1] - a[1] : a[1] - b[1]);
+const orderStatus = list => [...list].sort((a, b) => (STATUS_ORDER.indexOf(a) + 99 * (STATUS_ORDER.indexOf(a) < 0)) - (STATUS_ORDER.indexOf(b) + 99 * (STATUS_ORDER.indexOf(b) < 0)) || a.localeCompare(b));
+
+/* ---------- multi-select component ---------- */
+const openPanels = new Set();
+document.addEventListener('click', e => { for (const ms of openPanels) if (!ms.root.contains(e.target)) ms.close(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') for (const ms of [...openPanels]) ms.close(); });
+class MultiSelect {
+  constructor(host, label, set, onChange) {
+    this.set = set; this.onChange = onChange; this.label = label; this.opts = [];
+    this.root = document.createElement('div'); this.root.className = 'ms';
+    this.btn = document.createElement('button'); this.btn.type = 'button'; this.btn.className = 'ms-btn';
+    this.btn.setAttribute('aria-haspopup', 'listbox');
+    this.btn.innerHTML = '<span><span class="ms-l"></span><span class="ms-v"></span></span><span class="ms-caret">▾</span>';
+    this.btn.querySelector('.ms-l').textContent = label;
+    this.panel = document.createElement('div'); this.panel.className = 'ms-panel'; this.panel.hidden = true;
+    this.search = document.createElement('input'); this.search.type = 'search'; this.search.placeholder = 'Search…'; this.search.setAttribute('aria-label', label + ' Search');
+    const acts = document.createElement('div'); acts.className = 'ms-acts';
+    for (const [t, fn] of [['Select All', () => this.bulk('all')], ['Clear', () => this.bulk('none')], ['Invert Selection', () => this.bulk('invert')]]) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'ghost small'; b.textContent = t; b.addEventListener('click', fn); acts.append(b);
+    }
+    this.list = document.createElement('div'); this.list.className = 'ms-list'; this.list.setAttribute('role', 'listbox'); this.list.setAttribute('aria-multiselectable', 'true');
+    this.panel.append(this.search, acts, this.list); this.root.append(this.btn, this.panel); host.append(this.root);
+    this.btn.addEventListener('click', () => this.panel.hidden ? this.open() : this.close());
+    this.search.addEventListener('input', () => this.draw());
+    this.list.addEventListener('change', e => {
+      const v = e.target.value; e.target.checked ? this.set.add(v) : this.set.delete(v); this.refreshBtn(); this.onChange();
+    });
+  }
+  open() { this.panel.hidden = false; openPanels.add(this); this.draw(); this.search.focus(); }
+  close() { this.panel.hidden = true; openPanels.delete(this); }
+  visibleOpts() { const q = this.search.value.trim().toLowerCase(); return this.opts.filter(o => !q || o.v.toLowerCase().includes(q)); }
+  bulk(mode) {
+    const vis = this.visibleOpts().map(o => o.v);
+    if (mode === 'none') vis.forEach(v => this.set.delete(v));
+    else if (mode === 'all') vis.forEach(v => this.set.add(v));
+    else vis.forEach(v => this.set.has(v) ? this.set.delete(v) : this.set.add(v));
+    this.draw(); this.refreshBtn(); this.onChange();
+  }
+  setOptions(opts) { this.opts = opts; for (const v of [...this.set]) if (!opts.some(o => o.v === v)) this.set.delete(v); if (!this.panel.hidden) this.draw(); this.refreshBtn(); }
+  draw() {
+    const frag = document.createDocumentFragment();
+    for (const o of this.visibleOpts().slice(0, 600)) {
+      const lab = document.createElement('label'); lab.className = 'ms-item' + (o.c === 0 ? ' zero' : '');
+      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.value = o.v; cb.checked = this.set.has(o.v);
+      const sp = document.createElement('span'); sp.textContent = o.v;
+      const sm = document.createElement('small'); sm.textContent = o.c == null ? '' : fmt(o.c);
+      lab.append(cb, sp, sm); frag.append(lab);
+    }
+    this.list.replaceChildren(frag);
+  }
+  refreshBtn() {
+    const n = this.set.size, v = this.btn.querySelector('.ms-v');
+    v.textContent = !n ? 'All' : n === 1 ? [...this.set][0] : `Selected ${n} items`;
+    this.btn.classList.toggle('active', n > 0);
+  }
+}
+
+/* ---------- ECharts helpers ---------- */
+const charts = {};
+const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(entries => {
+  for (const e of entries) { const c = echarts.getInstanceByDom(e.target); if (c && e.contentRect.width > 0) c.resize(); }
+}) : null;
+function chart(id) {
+  const el = $(id); let c = echarts.getInstanceByDom(el);
+  if (!c) { c = echarts.init(el, null, {renderer: 'canvas'}); charts[id] = c; if (ro) ro.observe(el); }
+  return c;
+}
+function toolbox(extra = {}) {
+  return {right: 4, top: 0, itemSize: 13, itemGap: 9, iconStyle: {borderColor: '#94a3b8'}, emphasis: {iconStyle: {borderColor: '#2563eb'}},
+    feature: Object.assign({}, extra, {
+      dataView: {readOnly: true, title: 'Data View', lang: ['Data View', 'Closed', 'Refresh']},
+      saveAsImage: {title: 'Save Image', pixelRatio: 2, backgroundColor: '#fff'},
+      restore: {title: 'Restore'}})};
+}
+function draw(id, opt, events = {}) {
+  const c = chart(id);
+  const o = Object.assign({color: PALETTE, animationDuration: 500,
+    textStyle: {fontFamily: '"Segoe UI","Microsoft YaHei",sans-serif'}}, opt);
+  o.animation = !S.printing;
+  o.tooltip = Object.assign({confine: true, backgroundColor: 'rgba(15,23,42,.92)', borderWidth: 0, textStyle: {color: '#fff', fontSize: 12}}, opt.tooltip || {});
+  if (opt.toolbox === false || S.printing) delete o.toolbox; else o.toolbox = opt.toolbox || toolbox();
+  c.setOption(o, true);
+  c.off('click');
+  if (events.click) c.on('click', events.click);
+  if (events.brush) { c.off('brushselected'); c.on('brushselected', events.brush); }
+  return c;
+}
+function empty(id, text = 'No data') {
+  draw(id, {toolbox: false, graphic: {type: 'text', left: 'center', top: 'middle', style: {text, fill: '#94a3b8', fontSize: 14}}});
+}
+const ctrl = p => !!(p && p.event && p.event.event && (p.event.event.ctrlKey || p.event.event.metaKey));
+function crossFilter(dim, value, add) {
+  const s = S.F[dim];
+  if (add) s.has(value) ? s.delete(value) : s.add(value);
+  else if (s.size === 1 && s.has(value)) s.clear();
+  else { s.clear(); s.add(value); }
+  syncFilters(); update();
+  toast(s.size ? `Filtered ${DIMS[dim]}: ${[...s].join(', ')}` : `Removed ${DIMS[dim]} filter`);
+}
+const axisLabel = (w = 90) => ({width: w, overflow: 'truncate', color: '#475569', fontSize: 11});
+const grid = (o = {}) => Object.assign({left: 12, right: 18, top: 36, bottom: 12, containLabel: true}, o);
+const legend = (o = {}) => Object.assign({type: 'scroll', top: 2, left: 6, right: 90, itemWidth: 12, itemHeight: 9, textStyle: {fontSize: 11}}, o);
+
+/* ---------- tables ---------- */
+function table(id, heads, rows, opts = {}) {
+  const host = $(id), t = document.createElement('table');
+  const thead = document.createElement('thead'), tr = document.createElement('tr');
+  heads.forEach((h, i) => {
+    const th = document.createElement('th'); th.textContent = h;
+    if (opts.num && opts.num.includes(i)) th.className = 'n';
+    if (opts.onSort) { th.classList.add('sort'); th.addEventListener('click', () => opts.onSort(i)); if (opts.sortCol === i) th.textContent += opts.sortDir > 0 ? ' ▲' : ' ▼'; }
+    tr.append(th);
+  });
+  thead.append(tr); t.append(thead);
+  const tb = document.createElement('tbody');
+  for (const row of rows) {
+    const r = document.createElement('tr');
+    row.forEach((v, i) => {
+      const td = document.createElement('td');
+      if (v && typeof v === 'object' && v.badge) { const b = document.createElement('span'); b.className = 'badge'; b.style.background = statusColor(v.badge); b.textContent = v.badge; td.append(b); }
+      else if (v && typeof v === 'object' && 'delta' in v) { td.textContent = (v.delta > 0 ? '+' : '') + fmt(v.delta) + (v.suffix || ''); td.className = 'n ' + (v.delta > 0 ? 'pos' : v.delta < 0 ? 'neg' : ''); }
+      else { td.textContent = typeof v === 'number' ? fmt(v) : esc(v); if (opts.num && opts.num.includes(i)) td.className = 'n'; }
+      r.append(td);
+    });
+    tb.append(r);
+  }
+  if (!rows.length) { const r = document.createElement('tr'), td = document.createElement('td'); td.colSpan = heads.length; td.textContent = 'No data'; td.className = 'hint'; r.append(td); tb.append(r); }
+  t.append(tb); host.replaceChildren(t);
+}
+function downloadCsv(name, heads, rows) {
+  const q = v => { const s = esc(v); return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const text = [heads, ...rows].map(r => r.map(q).join(',')).join('\r\n');
+  const url = URL.createObjectURL(new Blob(['\uFEFF' + text], {type: 'text/csv;charset=utf-8'}));
+  const a = document.createElement('a'); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+let toastTimer;
+function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2200); }
+
+/* ================= KPIs ================= */
+function keySet(R, d) { return new Set(R.filter(r => r.date === d).map(r => r.key)); }
+function kpi(label, value, delta, color, deltaGoodWhenDown = true, suffix = '') {
+  let d = '';
+  if (delta != null && isFinite(delta)) {
+    const cls = delta === 0 ? '' : ((delta > 0) === deltaGoodWhenDown ? 'up' : 'down');
+    d = `<div class="d ${cls}">${delta > 0 ? '▲ +' : delta < 0 ? '▼ ' : '■ '}${fmt(delta)}${suffix} vs previous</div>`;
+  }
+  return {label, value, d, color};
+}
+function renderKpis(host, list) {
+  const frag = document.createDocumentFragment();
+  for (const k of list) {
+    const el = document.createElement('div'); el.className = 'kpi'; el.style.setProperty('--c', k.color);
+    const l = document.createElement('div'); l.className = 'l'; l.textContent = k.label;
+    const v = document.createElement('div'); v.className = 'v'; v.textContent = k.value;
+    el.append(l, v);
+    if (k.d) { const w = document.createElement('div'); w.innerHTML = k.d; el.append(w.firstChild); }
+    else if (k.sub) { const s = document.createElement('div'); s.className = 'd'; s.textContent = k.sub; el.append(s); }
+    frag.append(el);
+  }
+  host.replaceChildren(frag);
+}
+function updateKpis() {
+  const R = S.cur, ds = datesOf(filteredRaw()), L = ds[ds.length - 1], P = ds[ds.length - 2];
+  const LR = R.filter(r => r.date === L), PR = P ? R.filter(r => r.date === P) : [];
+  const lo = LR.filter(r => r.open).length, po = PR.filter(r => r.open).length;
+  const rate = pct(LR.filter(r => r.closed).length, LR.length), prate = pct(PR.filter(r => r.closed).length, PR.length);
+  const kL = keySet(R, L), kP = P ? keySet(R, P) : new Set();
+  const previousOpen = new Set(PR.filter(r => r.open).map(r => r.key));
+  const nNew = P ? uniq(LR.filter(r => r.open).map(r => r.key)).filter(k => !previousOpen.has(k)).length : null, nGone = P ? [...kP].filter(k => !kL.has(k)).length : null;
+  renderKpis($('kpis'), [
+    Object.assign(kpi('Latest Clash Count' + (L ? ' · ' + L : ''), fmt(LR.length), P ? LR.length - PR.length : null, '#2563eb')),
+    kpi('Open Clashes (Latest)', fmt(lo), P ? lo - po : null, '#f59e0b'),
+    kpi('Resolution Rate (Latest)', LR.length ? fmt(rate) + '%' : 'N/A', P ? +(rate - prate).toFixed(1) : null, '#22c55e', false, ' pt'),
+    {label: 'New Open Since Previous', value: nNew == null ? '—' : fmt(nNew), color: '#ef4444', sub: P ? 'vs ' + P : 'Requires at least 2 dates'},
+    {label: 'Removed Since Previous', value: nGone == null ? '—' : fmt(nGone), color: '#14b8a6', sub: P ? 'vs ' + P : 'Requires at least 2 dates'},
+    {label: 'Detection Date / File', value: ds.length + ' / ' + uniq(R.map(r => r.file)).length, color: '#8b5cf6', sub: ds.length ? ds[0] + ' → ' + L : ''},
+    {label: 'Clash Tests', value: fmt(uniq(R.map(r => r.test)).length), color: '#0ea5e9', sub: 'Discipline Pair ' + uniq(R.map(r => r.pair)).length},
+    {label: 'Filtered Records (All Dates)', value: fmt(R.length), color: '#64748b', sub: 'Unique Clashes ' + fmt(uniq(R.map(r => r.key)).length)}
+  ]);
+}
+
+/* ================= 1. Overview ================= */
+function pageOverview() {
+  const R = S.cur, SR = snapRecords(R);
+  if (!SR.length) { ['ovStatus','ovSeverity','ovTests','ovTrend','ovPair','ovZone'].forEach(id => empty(id)); empty('ovGauge', 'N/A - No valid clash results'); return; }
+  const st = countBy(SR, r => r.open ? 'Open' : 'Closed'), sts = ['Open','Closed'];
+  draw('ovStatus', {
+    title: {text: fmt(SR.length), subtext: 'ClashRecords', left: 'center', top: '38%', textStyle: {fontSize: 22, fontWeight: 700}, subtextStyle: {fontSize: 11}},
+    tooltip: {trigger: 'item', formatter: p => `${p.name}<br><b>${fmt(p.value)}</b> (${p.percent}%)`},
+    legend: legend({bottom: 0, top: 'auto', right: 6}),
+    series: [{type: 'pie', radius: ['48%', '72%'], center: ['50%', '45%'], avoidLabelOverlap: true, itemStyle: {borderColor: '#fff', borderWidth: 2, borderRadius: 5},
+      label: {formatter: '{b}\n{d}%', fontSize: 11}, emphasis: {scaleSize: 10, label: {fontWeight: 'bold'}},
+      data: sts.map(s => ({name: s, value: st.get(s), itemStyle: {color: statusColor(s)}, selected: S.F.status.has(s)})), selectedMode: 'multiple'}]
+  }, {click: p => { if (p.name === 'Open' || p.name === 'Closed') { S.F.status.clear(); S.F.state = p.name.toLowerCase(); syncFilters(); update(); } }});
+
+  const closed = SR.filter(r => r.closed).length, rate = SR.length ? pct(closed, SR.length) : null;
+  draw('ovGauge', {series: [{type: 'gauge', startAngle: 210, endAngle: -30, min: 0, max: 100, radius: '88%', center: ['50%', '58%'],
+    progress: {show: true, width: 16, roundCap: true, itemStyle: {color: {type: 'linear', x: 0, y: 0, x2: 1, y2: 0, colorStops: [{offset: 0, color: '#f59e0b'}, {offset: 1, color: '#22c55e'}]}}},
+    axisLine: {lineStyle: {width: 16, color: [[1, '#e2e8f0']]}, roundCap: true}, pointer: {show: false}, axisTick: {show: false}, splitLine: {show: false},
+    axisLabel: {distance: -42, color: '#94a3b8', fontSize: 10}, anchor: {show: false},
+    title: {offsetCenter: [0, '32%'], fontSize: 12, color: '#64748b'},
+    detail: {valueAnimation: true, offsetCenter: [0, '0%'], fontSize: 30, fontWeight: 700, formatter: v => v.toFixed(1) + '%', color: '#0f172a'},
+    data: [{value: rate == null ? 0 : +rate.toFixed(1), name: SR.length ? `Closed ${fmt(closed)} / ${fmt(SR.length)}` : 'N/A'}], detail: {valueAnimation:true,formatter: () => rate == null ? 'N/A' : rate.toFixed(1) + '%'}}]});
+
+  const sv = countBy(SR, 'severity'), svCats = SEV_ORDER.filter(k => sv.has(k));
+  const svCol = ['#22c55e','#84cc16','#f59e0b','#f97316','#ef4444','#94a3b8'];
+  draw('ovSeverity', {tooltip: {trigger: 'axis', axisPointer: {type: 'shadow'}}, grid: grid({top: 30}),
+    xAxis: {type: 'category', data: svCats, axisLabel: {fontSize: 10, interval: 0}}, yAxis: {type: 'value', splitLine: {lineStyle: {type: 'dashed'}}},
+    series: [{type: 'bar', barWidth: '55%', label: {show: true, position: 'top', fontSize: 10},
+      itemStyle: {borderRadius: [5, 5, 0, 0]}, emphasis: {focus: 'self'},
+      data: svCats.map(k => ({value: sv.get(k), itemStyle: {color: svCol[SEV_ORDER.indexOf(k)]}}))}]});
+
+  const tt = sortedEntries(countBy(SR, 'test')), tests = tt.map(e => e[0]);
+  const byTS = countBy(SR, r => r.test + '\u0001' + (r.open ? 'Open' : 'Closed'));
+  draw('ovTests', {tooltip: {trigger: 'axis', axisPointer: {type: 'shadow'}}, legend: legend(), grid: grid({right: 30}),
+    dataZoom: tests.length > 16 ? [{type: 'slider', yAxisIndex: 0, right: 2, width: 12, startValue: 0, endValue: 15, showDetail: false}, {type: 'inside', yAxisIndex: 0}] : [],
+    xAxis: {type: 'value', splitLine: {lineStyle: {type: 'dashed'}}}, yAxis: {type: 'category', inverse: true, data: tests, axisLabel: axisLabel(150)},
+    series: sts.map(s => ({name: s, type: 'bar', stack: 't', barMaxWidth: 22, itemStyle: {color: statusColor(s)},
+      emphasis: {focus: 'series'}, blur: {itemStyle: {opacity: .2}}, data: tests.map(t => byTS.get(t + '\u0001' + s) || 0)}))
+  }, {click: p => crossFilter('test', p.name, ctrl(p))});
+
+  const ds = datesOf(R), tot = countBy(R, 'date'), op = countBy(R.filter(r => r.open), 'date');
+  const snapD = S.snapshot === 'latest' ? ds[ds.length - 1] : S.snapshot;
+  draw('ovTrend', {tooltip: {trigger: 'axis'}, legend: legend(), grid: grid({top: 34}),
+    xAxis: {type: 'category', data: ds, boundaryGap: false, axisLabel: {fontSize: 10}}, yAxis: {type: 'value', splitLine: {lineStyle: {type: 'dashed'}}},
+    series: [{name: 'Total', type: 'line', smooth: true, symbolSize: 8, data: ds.map(d => tot.get(d) || 0), itemStyle: {color: '#2563eb'},
+      areaStyle: {color: {type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{offset: 0, color: 'rgba(37,99,235,.35)'}, {offset: 1, color: 'rgba(37,99,235,0)'}]}},
+      emphasis: {scale: 1.8}, markPoint: ds.includes(snapD) ? {symbol: 'pin', symbolSize: 40, data: [{coord: [snapD, tot.get(snapD) || 0], value: 'Snapshot'}], label: {fontSize: 9}} : undefined},
+      {name: 'Open', type: 'line', smooth: true, symbolSize: 7, data: ds.map(d => op.get(d) || 0), itemStyle: {color: '#f59e0b'}, emphasis: {scale: 1.8}}]
+  }, {click: p => { S.snapshot = p.name; syncSnapshot(); update(); toast('Snapshot changed to ' + p.name); }});
+
+  const tree = [];
+  const p1 = countBy(SR, 'd1');
+  for (const [a] of sortedEntries(p1)) {
+    const kids = sortedEntries(countBy(SR.filter(r => r.d1 === a), 'd2')).map(([b, v]) => ({name: b, value: v, path: a + ' × ' + b}));
+    tree.push({name: a, value: sum(kids.map(k => k.value)), children: kids});
+  }
+  draw('ovPair', {tooltip: {formatter: p => `${(p.treePathInfo || []).slice(1).map(x => x.name).join(' × ')}<br><b>${fmt(p.value)}</b>`},
+    series: [{type: 'treemap', name: 'AllDiscipline', roam: false, nodeClick: 'zoomToNode', top: 30, bottom: 28, left: 4, right: 4, data: tree,
+      breadcrumb: {bottom: 2, itemStyle: {color: '#334155'}}, label: {formatter: '{b}\n{c}', fontSize: 11},
+      upperLabel: {show: true, height: 20, color: '#fff', fontWeight: 600},
+      levels: [{itemStyle: {borderColor: '#fff', borderWidth: 3, gapWidth: 3}, upperLabel: {show: false}},
+        {colorSaturation: [0.35, 0.6], itemStyle: {borderColorSaturation: 0.65, gapWidth: 2, borderWidth: 2}}]}]});
+
+  const zz = sortedEntries(countBy(SR, 'zone')).slice(0, 20);
+  draw('ovZone', {tooltip: {trigger: 'axis', axisPointer: {type: 'shadow'}}, grid: grid({top: 30, right: 36}),
+    xAxis: {type: 'value', splitLine: {lineStyle: {type: 'dashed'}}}, yAxis: {type: 'category', inverse: true, data: zz.map(e => e[0]), axisLabel: axisLabel(100)},
+    series: [{type: 'bar', barMaxWidth: 18, label: {show: true, position: 'right', fontSize: 10}, emphasis: {focus: 'self'}, blur: {itemStyle: {opacity: .25}},
+      itemStyle: {borderRadius: [0, 6, 6, 0], color: {type: 'linear', x: 0, y: 0, x2: 1, y2: 0, colorStops: [{offset: 0, color: '#93c5fd'}, {offset: 1, color: '#2563eb'}]}},
+      data: zz.map(e => ({value: e[1], itemStyle: S.F.zone.has(e[0]) ? {color: '#f97316'} : undefined}))}]
+  }, {click: p => crossFilter('zone', p.name, ctrl(p))});
+}
+
+/* ================= 2. Trend ================= */
+function pageTrend() {
+  const R = S.cur, ds = datesOf(filteredRaw());
+  if (!ds.length) { ['trTotal','trStatus','trDelta','trTests','trRiver'].forEach(id => empty(id)); table('trTable', ['Date'], []); return; }
+  const tot = countBy(R, 'date'), op = countBy(R.filter(r => r.open), 'date'), cl = countBy(R.filter(r => r.closed), 'date');
+  const zoom = ds.length > 10 ? [{type: 'slider', bottom: 4, height: 16}, {type: 'inside'}] : [{type: 'inside'}];
+  draw('trTotal', {tooltip: {trigger: 'axis', axisPointer: {type: 'cross'}}, legend: legend(), grid: grid({right: 56, bottom: ds.length > 10 ? 30 : 12}),
+    toolbox: toolbox({magicType: {type: ['line', 'bar'], title: {line: 'Line', bar: 'Bar'}}, dataZoom: {title: {zoom: 'ZoneZoom', back: 'Reset Zoom'}}}),
+    dataZoom: zoom, xAxis: {type: 'category', data: ds}, yAxis: {type: 'value', splitLine: {lineStyle: {type: 'dashed'}}},
+    series: [
+      {name: 'Total Clashes', type: 'bar', barMaxWidth: 46, data: ds.map(d => tot.get(d) || 0), itemStyle: {color: '#93c5fd', borderRadius: [6, 6, 0, 0]},
+        emphasis: {itemStyle: {color: '#2563eb'}}, label: {show: ds.length <= 16, position: 'top', fontSize: 10},
+        markLine: {symbol: 'none', data: [{type: 'average', name: 'Average'}], label: {formatter: 'Average {c}', fontSize: 10}, lineStyle: {color: '#64748b'}}},
+      {name: 'Open', type: 'line', smooth: true, symbolSize: 9, data: ds.map(d => op.get(d) || 0), itemStyle: {color: '#f59e0b'}, lineStyle: {width: 3},
+        emphasis: {focus: 'series', scale: 1.8}, markPoint: {data: [{type: 'max', name: 'Maximum'}, {type: 'min', name: 'Minimum'}], symbolSize: 42, label: {fontSize: 10}}},
+      {name: 'Closed', type: 'line', smooth: true, symbolSize: 9, data: ds.map(d => cl.get(d) || 0), itemStyle: {color: '#22c55e'}, lineStyle: {width: 3}, emphasis: {focus: 'series', scale: 1.8}}]});
+
+  const sts = orderStatus(uniq(R.map(r => r.status))), bySD = countBy(R, r => r.status + '\u0001' + r.date);
+  draw('trStatus', {tooltip: {trigger: 'axis'}, legend: legend(), grid: grid(),
+    toolbox: toolbox({magicType: {type: ['line', 'bar', 'stack'], title: {line: 'Line', bar: 'Bar', stack: 'Stacked/Grouped'}}}),
+    xAxis: {type: 'category', data: ds, boundaryGap: false}, yAxis: {type: 'value', splitLine: {lineStyle: {type: 'dashed'}}},
+    series: sts.map(s => ({name: s, type: 'line', stack: 'all', smooth: true, symbol: 'circle', symbolSize: 6, areaStyle: {opacity: .75}, lineStyle: {width: 1},
+      itemStyle: {color: statusColor(s)}, emphasis: {focus: 'series'}, data: ds.map(d => bySD.get(s + '\u0001' + d) || 0)}))});
+
+  const delta = ds.slice(1).map((d, i) => (tot.get(d) || 0) - (tot.get(ds[i]) || 0));
+  if (ds.length < 2) empty('trDelta', 'Requires at least two detection dates');
+  else draw('trDelta', {tooltip: {trigger: 'axis', axisPointer: {type: 'shadow'}, formatter: p => `${p[0].name}<br>vs previous <b>${p[0].value > 0 ? '+' : ''}${p[0].value}</b>`},
+    grid: grid({top: 30}), xAxis: {type: 'category', data: ds.slice(1)}, yAxis: {type: 'value', splitLine: {lineStyle: {type: 'dashed'}}},
+    series: [{type: 'bar', barMaxWidth: 40, label: {show: true, position: 'outside', fontSize: 10, formatter: p => (p.value > 0 ? '+' : '') + p.value},
+      data: delta.map(v => ({value: v, itemStyle: {color: v > 0 ? '#ef4444' : '#22c55e', borderRadius: v > 0 ? [5, 5, 0, 0] : [0, 0, 5, 5]}}))}]});
+
+  const topTests = sortedEntries(countBy(R, 'test')).slice(0, 14).map(e => e[0]), byTD = countBy(R, r => r.test + '\u0001' + r.date);
+  draw('trTests', {tooltip: {trigger: 'axis', order: 'valueDesc'}, legend: legend({type: 'scroll'}), grid: grid({top: 40}),
+    xAxis: {type: 'category', data: ds, boundaryGap: false}, yAxis: {type: 'value', splitLine: {lineStyle: {type: 'dashed'}}},
+    series: topTests.map(t => ({name: t, type: 'line', smooth: true, symbolSize: 7, data: ds.map(d => byTD.get(t + '\u0001' + d) || 0),
+      emphasis: {focus: 'series', blurScope: 'coordinateSystem', scale: 2, lineStyle: {width: 4}}, blur: {lineStyle: {opacity: .12}, itemStyle: {opacity: .12}}}))});
+
+  const rds = ds.filter(d => d !== 'Undated');
+  if (rds.length < 2) empty('trRiver', 'ThemeRiver requires at least 2 valid dates');
+  else draw('trRiver', {tooltip: {trigger: 'axis', axisPointer: {type: 'line', lineStyle: {color: 'rgba(0,0,0,.25)', width: 1}}},
+    legend: legend({type: 'scroll'}), singleAxis: {top: 46, bottom: 34, left: 30, right: 30, type: 'time', axisLabel: {fontSize: 10}, splitLine: {show: true, lineStyle: {type: 'dashed', opacity: .3}}},
+    series: [{type: 'themeRiver', emphasis: {itemStyle: {shadowBlur: 12, shadowColor: 'rgba(0,0,0,.35)'}}, label: {show: false},
+      data: topTests.flatMap(t => rds.map(d => [d, byTD.get(t + '\u0001' + d) || 0, t]))}]});
+
+  const rows = ds.map((d, i) => {
+    const DR = R.filter(r => r.date === d), o = DR.filter(r => r.open).length, prev = i ? (tot.get(ds[i - 1]) || 0) : null;
+    const kNow = keySet(R, d), kPrev = i ? keySet(R, ds[i - 1]) : null;
+    return [d, uniq(DR.map(r => r.file)).join(', '), DR.length, kNow.size, o, DR.filter(r => r.closed).length, DR.length ? fmt(pct(DR.filter(r => r.closed).length, DR.length)) + '%' : 'N/A',
+      prev == null ? '—' : {delta: DR.length - prev}, prev ? {delta: +pct(DR.length - prev, prev).toFixed(1), suffix: '%'} : '—',
+      kPrev ? [...kNow].filter(k => !kPrev.has(k)).length : '—', kPrev ? [...kPrev].filter(k => !kNow.has(k)).length : '—'];
+  });
+  table('trTable', ['Detection Date', 'File', 'Record Count', 'Unique Clashes', 'Open', 'Closed', 'Resolution Rate', 'Δ vs previous', 'Δ %', 'New', 'Removed'], rows, {num: [2, 3, 4, 5, 6, 9, 10]});
+}
+
+/* ================= 3. Test comparison ================= */
+let cmpDatesMS, cmpTestsMS;
+function pageCompare() {
+  const B = filtered(['date', 'test']);
+  const allDates = datesOf(B), allTests = uniq(B.map(r => r.test)).sort();
+  const dc = countBy(B, 'date'), tc = countBy(B, 'test');
+  cmpDatesMS.setOptions(allDates.map(v => ({v, c: dc.get(v) || 0})));
+  cmpTestsMS.setOptions(allTests.map(v => ({v, c: tc.get(v) || 0})));
+  const dates = S.cmp.dates.size ? allDates.filter(d => S.cmp.dates.has(d)) : allDates;
+  let tests = S.cmp.tests.size ? allTests.filter(t => S.cmp.tests.has(t)) : allTests;
+  const metric = $('cmpMetric').value, mode = S.cmp.mode, axis = $('cmpAxis').value, labels = $('cmpLabels').checked;
+  const R = B.filter(r => dates.includes(r.date) && tests.includes(r.test));
+  const cnt = countBy(R, r => r.test + '\u0001' + r.date), opn = countBy(R.filter(r => r.open), r => r.test + '\u0001' + r.date), dayTot = countBy(R, 'date');
+  const val = (t, d) => metric === 'open' ? (opn.get(t + '\u0001' + d) || 0) : metric === 'share' ? +pct(cnt.get(t + '\u0001' + d) || 0, dayTot.get(d) || 0).toFixed(1) : (cnt.get(t + '\u0001' + d) || 0);
+  const first = dates[0], last = dates[dates.length - 1];
+  const sortBy = $('cmpSort').value;
+  if (sortBy === 'latest') tests.sort((a, b) => val(b, last) - val(a, last));
+  else if (sortBy === 'delta') tests.sort((a, b) => (val(b, last) - val(b, first)) - (val(a, last) - val(a, first)));
+  const unit = metric === 'share' ? '%' : '';
+  table('cmpTable', ['Clash Test', ...dates, 'Δ ' + (first || '') + ' → ' + (last || ''), 'Δ %'],
+    tests.map(t => [t, ...dates.map(d => val(t, d)), {delta: +(val(t, last) - val(t, first)).toFixed(1), suffix: unit},
+      val(t, first) ? {delta: +pct(val(t, last) - val(t, first), val(t, first)).toFixed(1), suffix: '%'} : '—']), {num: dates.map((_, i) => i + 1)});
+  if (!dates.length || !tests.length) return empty('cmpChart', 'Select at least one date and one Clash Test');
+
+  const cats = axis === 'test' ? tests : dates, series = axis === 'test' ? dates : tests;
+  const v2 = (c, s) => axis === 'test' ? val(c, s) : val(s, c);
+  const lab = {show: labels, fontSize: 10, position: mode === 'stack' ? 'inside' : 'top', formatter: p => p.value ? p.value + unit : ''};
+  const emph = {focus: 'series', blurScope: 'coordinateSystem'};
+  const blur = {lineStyle: {opacity: .12}, itemStyle: {opacity: .15}, label: {show: false}};
+  const xCat = {type: 'category', data: cats, axisLabel: {interval: 0, rotate: cats.length > 6 ? 30 : 0, width: 130, overflow: 'truncate', fontSize: 11}, axisTick: {alignWithLabel: true}};
+  const yVal = {type: 'value', axisLabel: {formatter: v => v + unit}, splitLine: {lineStyle: {type: 'dashed'}}};
+  const zoom = cats.length > 14 ? [{type: 'slider', bottom: 2, height: 14, startValue: 0, endValue: 13}, {type: 'inside'}] : [];
+  const base = {legend: legend({type: 'scroll', right: 120}), grid: grid({top: 44, bottom: zoom.length ? 30 : 12}),
+    toolbox: toolbox({magicType: {type: ['line', 'bar', 'stack'], title: {line: 'Line', bar: 'Bar', stack: 'Stacked'}}})};
+
+  if (mode === 'line' || mode === 'bar' || mode === 'stack') {
+    draw('cmpChart', Object.assign(base, {tooltip: {trigger: 'axis', axisPointer: {type: mode === 'line' ? 'line' : 'shadow'}, order: 'valueDesc'},
+      dataZoom: zoom, xAxis: xCat, yAxis: yVal,
+      series: series.map(s => mode === 'line'
+        ? {name: s, type: 'line', smooth: .25, symbol: 'circle', symbolSize: 8, lineStyle: {width: 2.5}, label: lab, data: cats.map(c => v2(c, s)),
+           emphasis: Object.assign({scale: 2.2, lineStyle: {width: 5}, label: {show: true, fontWeight: 'bold'}}, emph), blur}
+        : {name: s, type: 'bar', stack: mode === 'stack' ? 'all' : undefined, barMaxWidth: 34, label: lab, data: cats.map(c => v2(c, s)),
+           itemStyle: {borderRadius: mode === 'stack' ? 0 : [4, 4, 0, 0]}, emphasis: Object.assign({label: {show: true}}, emph), blur})}),
+      {click: p => crossFilter(axis === 'test' ? 'test' : 'date', p.name, ctrl(p))});
+  } else if (mode === 'radar') {
+    if (cats.length < 3) return empty('cmpChart', 'Radar chart requires at least 3 categories');
+    const mx = Math.max(1, ...series.flatMap(s => cats.map(c => v2(c, s))));
+    draw('cmpChart', {legend: legend({type: 'scroll'}), tooltip: {trigger: 'item'},
+      radar: {center: ['50%', '56%'], radius: '68%', indicator: cats.map(c => ({name: c.length > 18 ? c.slice(0, 17) + '…' : c, max: Math.ceil(mx * 1.1)})),
+        splitArea: {areaStyle: {color: ['#f8fafc', '#f1f5f9']}}, axisName: {color: '#475569', fontSize: 11}},
+      series: [{type: 'radar', symbolSize: 6, emphasis: {focus: 'series', lineStyle: {width: 4}, areaStyle: {opacity: .35}}, blur: {lineStyle: {opacity: .1}, areaStyle: {opacity: .02}},
+        areaStyle: {opacity: .08}, data: series.map(s => ({name: s, value: cats.map(c => v2(c, s))}))}]});
+  } else if (mode === 'heat') {
+    const data = [], mx = [];
+    series.forEach((s, j) => cats.forEach((c, i) => { const v = v2(c, s); data.push([i, j, v]); mx.push(v); }));
+    draw('cmpChart', {tooltip: {position: 'top', formatter: p => `${series[p.value[1]]} · ${cats[p.value[0]]}<br><b>${p.value[2]}${unit}</b>`},
+      grid: grid({top: 20, bottom: 56}), xAxis: Object.assign({}, xCat, {splitArea: {show: true}}), yAxis: {type: 'category', data: series, axisLabel: axisLabel(140), splitArea: {show: true}},
+      visualMap: {min: 0, max: Math.max(1, ...mx), calculable: true, orient: 'horizontal', left: 'center', bottom: 0, itemHeight: 160, inRange: {color: ['#f8fafc', '#bfdbfe', '#3b82f6', '#1e3a8a']}},
+      series: [{type: 'heatmap', data, label: {show: cats.length * series.length <= 300, fontSize: 10}, emphasis: {itemStyle: {shadowBlur: 10, shadowColor: 'rgba(0,0,0,.4)', borderColor: '#0f172a', borderWidth: 1}}}]});
+  } else if (mode === 'slope') {
+    if (dates.length < 2) return empty('cmpChart', 'First vs LastRequires at least 2 dates');
+    draw('cmpChart', {legend: legend({type: 'scroll'}), tooltip: {trigger: 'item', formatter: p => `${p.seriesName}<br>${p.name}: <b>${p.value}${unit}</b>`},
+      grid: grid({left: 60, right: 60, top: 44}), xAxis: {type: 'category', data: [first, last], boundaryGap: false, axisLabel: {fontWeight: 'bold'}},
+      yAxis: Object.assign({}, yVal),
+      series: tests.map(t => {
+        const a = val(t, first), b = val(t, last);
+        return {name: t, type: 'line', symbolSize: 10, data: [a, b], lineStyle: {width: 2.5, color: b > a ? '#ef4444' : b < a ? '#22c55e' : '#94a3b8'},
+          itemStyle: {color: b > a ? '#ef4444' : b < a ? '#22c55e' : '#94a3b8'}, label: {show: labels || tests.length <= 12, position: 'right', fontSize: 10,
+            formatter: p => p.dataIndex === 1 ? `${t.slice(0, 16)} ${b - a > 0 ? '+' : ''}${(b - a).toFixed(metric === 'share' ? 1 : 0)}` : ''},
+          emphasis: {focus: 'series', scale: 2, lineStyle: {width: 5}}, blur};
+      })});
+  }
+}
+
+/* ================= 4. Change tracking ================= */
+function pageChange() {
+  const B = filtered(['date']), ds = datesOf(B);
+  for (const [id, def] of [['chgBase', ds[ds.length - 2] || ds[0]], ['chgTarget', ds[ds.length - 1]]]) {
+    const sel = $(id), prev = sel.value; sel.replaceChildren(...ds.map(d => new Option(d, d)));
+    sel.value = ds.includes(prev) ? prev : (def || '');
+  }
+  const bd = $('chgBase').value, td = $('chgTarget').value;
+  const ids = ['chgSankey', 'chgWaterfall', 'chgMatrix', 'chgTests'];
+  if (ds.length < 2 || !bd || !td || bd === td) {
+    renderKpis($('chgKpis'), [{label: 'Note', value: '—', sub: 'Select two differentDetection Date (Requires at least 2 dates ofReport)', color: '#94a3b8'}]);
+    ids.forEach(id => empty(id, 'Select two differentDetection Date')); table('chgTable', ['Clash Test'], []); return;
+  }
+  const mB = new Map(B.filter(r => r.date === bd).map(r => [r.key, r])), mT = new Map(B.filter(r => r.date === td).map(r => [r.key, r]));
+  const NEW = [...mT.values()].filter(r => !mB.has(r.key)), GONE = [...mB.values()].filter(r => !mT.has(r.key));
+  const PER = [...mT.values()].filter(r => mB.has(r.key)), CHG = PER.filter(r => mB.get(r.key).status !== r.status);
+  const nowRes = PER.filter(r => r.closed && !mB.get(r.key).closed).length;
+  renderKpis($('chgKpis'), [
+    {label: 'Baseline ' + bd, value: fmt(mB.size), color: '#64748b'}, {label: 'Comparison ' + td, value: fmt(mT.size), color: '#2563eb', d: `<div class="d ${mT.size > mB.size ? 'up' : 'down'}">${mT.size - mB.size > 0 ? '+' : ''}${fmt(mT.size - mB.size)} Net Change</div>`},
+    {label: 'New Clashes', value: fmt(NEW.length), color: '#ef4444', sub: 'Present in comparison, absent from baseline'},
+    {label: 'Removed / Removed', value: fmt(GONE.length), color: '#22c55e', sub: 'present in baseline, Comparison DateNot Present'},
+    {label: 'Persistent', value: fmt(PER.length), color: '#f59e0b', sub: `status changes ${fmt(CHG.length)}`},
+    {label: 'Changed to Closed', value: fmt(nowRes), color: '#14b8a6', sub: 'Still present, status changed to Resolved/Approved'}]);
+
+  const NA = '(Not Present)', GONE_N = '(Removed)';
+  const links = new Map(), add = (a, b) => links.set(a + '\u0001' + b, (links.get(a + '\u0001' + b) || 0) + 1);
+  PER.forEach(r => add('Baseline·' + mB.get(r.key).status, 'Comparison·' + r.status));
+  NEW.forEach(r => add('Baseline·' + NA, 'Comparison·' + r.status));
+  GONE.forEach(r => add('Baseline·' + r.status, 'Comparison·' + GONE_N));
+  const nodes = uniq([...links.keys()].flatMap(k => k.split('\u0001')));
+  // base nodes: sum of outgoing flows; target nodes: sum of incoming flows
+  const nodeTotal = n => sum([...links].filter(([k]) => n.startsWith('Baseline') ? k.startsWith(n + '\u0001') : k.endsWith('\u0001' + n)).map(e => e[1]));
+  const ncol = n => { const s = n.split('·')[1]; return s === NA ? '#cbd5e1' : s === GONE_N ? '#16a34a' : statusColor(s); };
+  draw('chgSankey', {tooltip: {trigger: 'item', formatter: p => p.dataType === 'edge' ? `${p.data.source} → ${p.data.target}<br><b>${fmt(p.value)}</b>` : `${p.name}<br><b>${fmt(p.data.value)}</b>`},
+    series: [{type: 'sankey', left: 10, right: 120, top: 20, bottom: 10, nodeGap: 12, nodeWidth: 18, layoutIterations: 64, emphasis: {focus: 'adjacency'},
+      lineStyle: {color: 'gradient', curveness: .5, opacity: .35}, label: {fontSize: 12, formatter: p => `${p.name}  ${fmt(p.data.value)}`},
+      data: nodes.map(n => ({name: n, value: nodeTotal(n), itemStyle: {color: ncol(n), borderColor: ncol(n)}})),
+      links: [...links].map(([k, v]) => { const [s, t] = k.split('\u0001'); return {source: s, target: t, value: v}; })}]});
+
+  const b0 = mB.size, helper = [0, b0, b0 + NEW.length - GONE.length, 0], vals = [b0, NEW.length, GONE.length, mT.size];
+  draw('chgWaterfall', {tooltip: {trigger: 'axis', axisPointer: {type: 'shadow'}, formatter: p => `${p[1].name}<br><b>${fmt(p[1].value)}</b>`},
+    grid: grid({top: 30}), xAxis: {type: 'category', data: ['Baseline ' + bd, '＋ New', '－ Removed', 'Comparison ' + td], axisLabel: {interval: 0, fontSize: 11}},
+    yAxis: {type: 'value', splitLine: {lineStyle: {type: 'dashed'}}},
+    series: [{type: 'bar', stack: 'w', itemStyle: {color: 'transparent'}, emphasis: {disabled: true}, data: helper, silent: true},
+      {type: 'bar', stack: 'w', barMaxWidth: 70, label: {show: true, position: 'top', fontWeight: 'bold'},
+        data: vals.map((v, i) => ({value: v, itemStyle: {color: ['#64748b', '#ef4444', '#22c55e', '#2563eb'][i], borderRadius: [5, 5, 0, 0]}}))}]});
+
+  const ys = [...orderStatus(uniq([...mB.values()].map(r => r.status))), NA], xs = [...orderStatus(uniq([...mT.values()].map(r => r.status))), GONE_N];
+  const cell = new Map();
+  for (const [k, v] of links) { const [a, b] = k.split('\u0001'); cell.set(a.split('·')[1] + '\u0001' + b.split('·')[1], v); }
+  const hd = []; ys.forEach((y, j) => xs.forEach((x, i) => { const v = cell.get(y + '\u0001' + x) || 0; if (!(y === NA && x === GONE_N)) hd.push([i, j, v]); }));
+  draw('chgMatrix', {tooltip: {formatter: p => `Baseline ${ys[p.value[1]]} → Comparison ${xs[p.value[0]]}<br><b>${fmt(p.value[2])}</b>`},
+    grid: grid({top: 20, bottom: 50}), xAxis: {type: 'category', data: xs, name: 'Comparison', nameLocation: 'middle', nameGap: 26, splitArea: {show: true}, axisLabel: {fontSize: 10, interval: 0}},
+    yAxis: {type: 'category', data: ys, inverse: true, splitArea: {show: true}, axisLabel: {formatter: v => 'Baseline ' + v, fontSize: 10}},
+    visualMap: {min: 0, max: Math.max(1, ...hd.map(d => d[2])), show: false, inRange: {color: ['#f8fafc', '#fde68a', '#f97316', '#b91c1c']}},
+    series: [{type: 'heatmap', data: hd, label: {show: true, fontSize: 11}, emphasis: {itemStyle: {shadowBlur: 10, shadowColor: 'rgba(0,0,0,.4)'}}}]});
+
+  const tests = uniq([...mB.values(), ...mT.values()].map(r => r.test));
+  const nT = countBy(NEW, 'test'), gT = countBy(GONE, 'test'), bT = countBy([...mB.values()], 'test'), tT = countBy([...mT.values()], 'test');
+  const pT = countBy(PER, 'test'), cT = countBy(CHG, 'test');
+  const order = tests.sort((a, b) => ((nT.get(b) || 0) - (gT.get(b) || 0)) - ((nT.get(a) || 0) - (gT.get(a) || 0)));
+  draw('chgTests', {tooltip: {trigger: 'axis', axisPointer: {type: 'shadow'}, formatter: p => `${p[0].name}<br>New <b>${fmt(Math.abs(p[0].value))}</b><br>Removed <b>${fmt(Math.abs(p[1].value))}</b>`},
+    legend: legend(), grid: grid({top: 34}), xAxis: {type: 'value', axisLabel: {formatter: v => Math.abs(v)}, splitLine: {lineStyle: {type: 'dashed'}}},
+    yAxis: {type: 'category', data: order, inverse: true, axisLabel: axisLabel(150), axisTick: {show: false}},
+    dataZoom: order.length > 18 ? [{type: 'slider', yAxisIndex: 0, right: 2, width: 12, startValue: 0, endValue: 17, showDetail: false}] : [],
+    series: [{name: 'New', type: 'bar', stack: 'c', barMaxWidth: 18, itemStyle: {color: '#ef4444', borderRadius: [0, 5, 5, 0]}, label: {show: true, position: 'right', fontSize: 10, formatter: p => p.value || ''}, emphasis: {focus: 'series'}, data: order.map(t => nT.get(t) || 0)},
+      {name: 'Removed', type: 'bar', stack: 'c', barMaxWidth: 18, itemStyle: {color: '#22c55e', borderRadius: [5, 0, 0, 5]}, label: {show: true, position: 'left', fontSize: 10, formatter: p => p.value ? -p.value : ''}, emphasis: {focus: 'series'}, data: order.map(t => -(gT.get(t) || 0))}]
+  }, {click: p => crossFilter('test', p.name, ctrl(p))});
+  table('chgTable', ['Clash Test', 'Baseline ' + bd, 'Comparison ' + td, 'New', 'Removed', 'Persistent', 'Status Changes', 'Net Change', 'Net Change %'],
+    order.map(t => { const b = bT.get(t) || 0, a = tT.get(t) || 0; return [t, b, a, nT.get(t) || 0, gT.get(t) || 0, pT.get(t) || 0, cT.get(t) || 0, {delta: a - b}, b ? {delta: +pct(a - b, b).toFixed(1), suffix: '%'} : '—']; }),
+    {num: [1, 2, 3, 4, 5, 6]});
+}
+
+/* ================= 5. Discipline matrix ================= */
+function pageMatrix() {
+  const SR = snapRecords(S.cur);
+  if (!SR.length) { ['mxHeat', 'mxGraph', 'mxQuad', 'mxPairStatus'].forEach(id => empty(id)); return; }
+  const d1s = sortedEntries(countBy(SR, 'd1')).map(e => e[0]), d2s = sortedEntries(countBy(SR, 'd2')).map(e => e[0]);
+  const c = countBy(SR, r => r.d1 + '\u0001' + r.d2), data = [];
+  d1s.forEach((a, j) => d2s.forEach((b, i) => { const v = c.get(a + '\u0001' + b); if (v) data.push([i, j, v]); }));
+  draw('mxHeat', {tooltip: {formatter: p => `${d1s[p.value[1]]} × ${d2s[p.value[0]]}<br><b>${fmt(p.value[2])}</b> clashesClash`},
+    grid: grid({top: 24, bottom: 60}), xAxis: {type: 'category', data: d2s, position: 'top', splitArea: {show: true}, axisLabel: {interval: 0, rotate: d2s.length > 10 ? 35 : 0}},
+    yAxis: {type: 'category', data: d1s, inverse: true, splitArea: {show: true}},
+    visualMap: {min: 0, max: Math.max(1, ...data.map(d => d[2])), calculable: true, orient: 'horizontal', left: 'center', bottom: 4, itemHeight: 200, text: ['High', 'Low'],
+      inRange: {color: ['#eff6ff', '#93c5fd', '#3b82f6', '#1d4ed8', '#172554']}},
+    series: [{type: 'heatmap', data, label: {show: true, fontSize: 11}, itemStyle: {borderColor: '#fff', borderWidth: 2, borderRadius: 3},
+      emphasis: {itemStyle: {shadowBlur: 12, shadowColor: 'rgba(0,0,0,.45)', borderColor: '#f97316', borderWidth: 2}}}]
+  }, {click: p => { const a = d1s[p.value[1]], b = d2s[p.value[0]]; const add = ctrl(p); if (!add) { S.F.d1.clear(); S.F.d2.clear(); } S.F.d1.add(a); S.F.d2.add(b); syncFilters(); update(); toast(`Filtered ${a} × ${b}`); }});
+
+  const inv = new Map(), self = new Map(), edges = new Map();
+  for (const r of SR) {
+    inv.set(r.d1, (inv.get(r.d1) || 0) + 1); if (r.d2 !== r.d1) inv.set(r.d2, (inv.get(r.d2) || 0) + 1);
+    if (r.d1 === r.d2) self.set(r.d1, (self.get(r.d1) || 0) + 1);
+    else { const k = [r.d1, r.d2].sort().join('\u0001'); edges.set(k, (edges.get(k) || 0) + 1); }
+  }
+  const mxN = Math.max(1, ...inv.values()), mxE = Math.max(1, ...edges.values());
+  draw('mxGraph', {tooltip: {formatter: p => p.dataType === 'edge' ? `${p.data.source} ↔ ${p.data.target}<br><b>${fmt(p.data.value)}</b>` : `${p.name}<br>InvolvedClash <b>${fmt(p.value)}</b><br>DisciplineInternal ${fmt(self.get(p.name) || 0)}`},
+    series: [{type: 'graph', layout: 'circular', circular: {rotateLabel: true}, roam: true, top: 60, bottom: 60, left: 70, right: 70,
+      label: {show: true, position: 'right', fontSize: 12, fontWeight: 600}, emphasis: {focus: 'adjacency', lineStyle: {width: 10}},
+      data: [...inv].map(([n, v], i) => ({name: n, value: v, symbolSize: 16 + 44 * Math.sqrt(v / mxN), itemStyle: {color: PALETTE[i % PALETTE.length]}})),
+      links: [...edges].map(([k, v]) => { const [s, t] = k.split('\u0001'); return {source: s, target: t, value: v, lineStyle: {width: 1 + 11 * v / mxE}}; }),
+      lineStyle: {color: 'source', curveness: .3, opacity: .55}}]});
+
+  const pairs = [...countBy(SR, 'pair')].map(([p, n]) => { const o = SR.filter(r => r.pair === p && r.open).length; return {p, n, o, rate: +pct(o, n).toFixed(1)}; });
+  const avgN = sum(pairs.map(x => x.n)) / pairs.length, avgR = pct(sum(pairs.map(x => x.o)), sum(pairs.map(x => x.n)));
+  const mxO = Math.max(1, ...pairs.map(x => x.o)), top8 = new Set([...pairs].sort((a, b) => b.o - a.o).slice(0, 8).map(x => x.p));
+  draw('mxQuad', {tooltip: {formatter: p => `${p.data.name}<br>Clash <b>${fmt(p.data.value[0])}</b> · OpenRate <b>${p.data.value[1]}%</b><br>Open ${fmt(p.data.value[2])}`},
+    grid: grid({top: 30, right: 70, bottom: 30}), xAxis: {type: 'value', name: 'Clash Count', nameLocation: 'middle', nameGap: 26, scale: true, splitLine: {lineStyle: {type: 'dashed'}}},
+    yAxis: {type: 'value', name: 'OpenResolution Rate (%)', nameLocation: 'middle', nameGap: 34, max: 100, splitLine: {lineStyle: {type: 'dashed'}}},
+    series: [{type: 'scatter', data: pairs.map(x => ({name: x.p, value: [x.n, x.rate, x.o],
+        itemStyle: {color: x.rate >= avgR && x.n >= avgN ? '#ef4444' : x.rate >= avgR ? '#f59e0b' : x.n >= avgN ? '#3b82f6' : '#22c55e', opacity: .8},
+        label: {show: top8.has(x.p), formatter: '{b}', position: 'top', fontSize: 10}})),
+      symbolSize: v => 8 + 42 * Math.sqrt(v[2] / mxO), emphasis: {focus: 'self', scale: 1.4, label: {show: true, fontWeight: 'bold'}}, blur: {itemStyle: {opacity: .15}},
+      markLine: {silent: true, symbol: 'none', lineStyle: {type: 'dashed', color: '#94a3b8'}, label: {fontSize: 10},
+        data: [{xAxis: +avgN.toFixed(0), label: {formatter: 'AverageClash Count'}}, {yAxis: +avgR.toFixed(1), label: {formatter: 'AverageOpenRate'}}]},
+      markArea: {silent: true, itemStyle: {color: 'rgba(239,68,68,.05)'}, data: [[{xAxis: avgN, yAxis: avgR}, {xAxis: 'max', yAxis: 100}]]}}]
+  }, {click: p => { const [a, b] = p.data.name.split(' × '); S.F.d1 = new Set([a]); S.F.d2 = new Set([b]); syncFilters(); update(); toast('Filtered ' + p.data.name); }});
+
+  const tp = sortedEntries(countBy(SR, 'pair')).slice(0, 25).map(e => e[0]), sts = orderStatus(uniq(SR.map(r => r.status))), ps = countBy(SR, r => r.pair + '\u0001' + r.status);
+  draw('mxPairStatus', {tooltip: {trigger: 'axis', axisPointer: {type: 'shadow'}}, legend: legend(), grid: grid({top: 36}),
+    toolbox: toolbox({magicType: {type: ['stack', 'bar'], title: {stack: 'Stacked/Grouped', bar: 'Bar'}}}),
+    xAxis: {type: 'category', data: tp, axisLabel: {interval: 0, rotate: 35, fontSize: 10}}, yAxis: {type: 'value', splitLine: {lineStyle: {type: 'dashed'}}},
+    series: sts.map(s => ({name: s, type: 'bar', stack: 'p', barMaxWidth: 30, itemStyle: {color: statusColor(s)}, emphasis: {focus: 'series'}, blur: {itemStyle: {opacity: .15}},
+      data: tp.map(p => ps.get(p + '\u0001' + s) || 0)}))
+  }, {click: p => { const [a, b] = p.name.split(' × '); S.F.d1 = new Set([a]); S.F.d2 = new Set([b]); syncFilters(); update(); }});
+}
+
+/* ================= 6. Hierarchy ================= */
+const HDIMS = ['pair', 'd1', 'd2', 'test', 'status', 'zone', 'group', 'severity', 'date', 'file'];
+function buildTree(R, levels, top, valFn) {
+  if (!levels.length) return [];
+  const [lv, ...rest] = levels, groups = new Map();
+  for (const r of R) { const k = r[lv]; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
+  let ents = [...groups].map(([k, rs]) => [k, rs, sum(rs.map(valFn))]).filter(e => e[2] > 0).sort((a, b) => b[2] - a[2]);
+  if (ents.length > top) { const other = ents.slice(top).flatMap(e => e[1]); ents = ents.slice(0, top); ents.push(['Other (' + (groups.size - top) + ')', other, sum(other.map(valFn))]); }
+  return ents.map(([k, rs, v]) => {
+    const n = {name: String(k), value: v, dim: lv};
+    if (lv === 'status') n.itemStyle = {color: statusColor(k)};
+    const kids = buildTree(rs, rest, top, valFn); if (kids.length) n.children = kids;
+    return n;
+  });
+}
+function pageHier() {
+  const SR = snapRecords(S.cur);
+  const levels = ['hL1', 'hL2', 'hL3'].map(id => $(id).value).filter(Boolean).filter((v, i, a) => a.indexOf(v) === i);
+  const top = +$('hTop').value, valFn = $('hMetric').value === 'open' ? (r => r.open ? 1 : 0) : (() => 1);
+  const tree = buildTree(SR, levels, top, valFn);
+  if (!tree.length) { ['hSun', 'hTree', 'hSankey', 'hTreeDiag'].forEach(id => empty(id)); return; }
+  const path = p => (p.treePathInfo || []).slice(1).map(x => x.name).join(' › ');
+  draw('hSun', {tooltip: {formatter: p => `${path(p)}<br><b>${fmt(p.value)}</b>`},
+    series: [{type: 'sunburst', data: tree, radius: [30, '94%'], center: ['50%', '52%'], sort: undefined, nodeClick: 'rootToNode',
+      emphasis: {focus: 'ancestor'}, blur: {itemStyle: {opacity: .25}}, itemStyle: {borderColor: '#fff', borderWidth: 2, borderRadius: 4},
+      levels: [{}, {r0: 30, r: '42%', label: {rotate: 'tangential', fontSize: 11, minAngle: 8}},
+        {r0: '42%', r: '72%', label: {align: 'right', fontSize: 10, minAngle: 6}}, {r0: '72%', r: '94%', label: {position: 'outside', fontSize: 9, minAngle: 5, silent: false}}]}]});
+  draw('hTree', {tooltip: {formatter: p => `${path(p)}<br><b>${fmt(p.value)}</b>`},
+    series: [{type: 'treemap', name: 'All', data: tree, top: 30, bottom: 30, left: 4, right: 4, roam: false, nodeClick: 'zoomToNode', leafDepth: levels.length > 2 ? 2 : null,
+      breadcrumb: {bottom: 4}, label: {formatter: '{b}\n{c}', fontSize: 11}, upperLabel: {show: true, height: 20, color: '#fff'},
+      levels: [{itemStyle: {borderColor: '#e2e8f0', borderWidth: 0, gapWidth: 3}, upperLabel: {show: false}},
+        {itemStyle: {borderColor: '#475569', borderWidth: 4, gapWidth: 2}, colorSaturation: [.35, .55]},
+        {itemStyle: {borderWidth: 2, gapWidth: 1, borderColorSaturation: .6}, colorSaturation: [.3, .6]}]}]});
+  const nodes = new Map(), links = new Map();
+  const walk = (ns, depth, parent) => ns.forEach(n => {
+    const id = depth + '|' + n.name; const old = nodes.get(id); nodes.set(id, {name: id, depth, value: (old ? old.value : 0) + n.value, itemStyle: n.itemStyle});
+    if (parent) links.set(parent + '\u0001' + id, (links.get(parent + '\u0001' + id) || 0) + n.value);
+    if (n.children) walk(n.children, depth + 1, id);
+  });
+  walk(tree, 0, null);
+  if (levels.length < 2) empty('hSankey', 'Sankey requires at least 2 levels');
+  else draw('hSankey', {tooltip: {trigger: 'item', formatter: p => p.dataType === 'edge' ? `${p.data.source.split('|')[1]} → ${p.data.target.split('|')[1]}<br><b>${fmt(p.value)}</b>` : `${p.name.split('|')[1]}<br><b>${fmt(p.data.value)}</b>`},
+    series: [{type: 'sankey', left: 8, right: 150, top: 16, bottom: 16, nodeGap: 6, nodeWidth: 16, layoutIterations: 48, emphasis: {focus: 'adjacency'},
+      label: {formatter: p => p.name.split('|')[1] + '  ' + fmt(p.data.value), fontSize: 11}, lineStyle: {color: 'gradient', curveness: .5, opacity: .3},
+      data: [...nodes.values()], links: [...links].map(([k, v]) => { const [s, t] = k.split('\u0001'); return {source: s, target: t, value: v}; })}]});
+  draw('hTreeDiag', {tooltip: {trigger: 'item', formatter: p => `${p.name}<br><b>${fmt(p.value)}</b>`},
+    series: [{type: 'tree', data: [{name: 'All', value: sum(tree.map(t => t.value)), children: tree}],
+      top: 10, bottom: 10, left: 110, right: 220, orient: 'LR', symbolSize: 10, initialTreeDepth: 1, expandAndCollapse: true, roam: true,
+      label: {position: 'left', verticalAlign: 'middle', align: 'right', fontSize: 11, formatter: p => `${p.name}  ${fmt(p.value)}`},
+      leaves: {label: {position: 'right', align: 'left'}}, emphasis: {focus: 'descendant'}, animationDurationUpdate: 500,
+      itemStyle: {color: '#2563eb', borderColor: '#2563eb'}, lineStyle: {color: '#cbd5e1', width: 1.5, curveness: .5}}]});
+}
+
+/* ================= 7. Spatial ================= */
+let spSeries = [];
+function pageSpatial() {
+  const SR = snapRecords(S.cur), P = SR.filter(r => r.x != null && r.y != null);
+  if (!P.length) {
+    ['spXY', 'spHeat', 'spXZ'].forEach(id => empty(id, 'Current data has noClashpoint coordinates (X / Y / Z).Navisworks XML Reportusually includes coordinates.'));
+    table('spTable', ['Definitions'], [['Export XML Reportor include CSV/XLSX in X, Y, Z columns to enable spatial analysis']]); return;
+  }
+  const sts = orderStatus(uniq(P.map(r => r.status))), mm = r => r.dist == null ? 0 : Math.abs(r.dist) * (Math.abs(r.dist) < 5 ? 1000 : 1);
+  spSeries = sts.map(s => P.filter(r => r.status === s));
+  const sz = v => Math.max(5, Math.min(20, 4 + Math.sqrt(v[2]) * .9));
+  const tip = p => { const r = spSeries[p.seriesIndex][p.dataIndex]; return `${esc(r.name)} · ${esc(r.test)}<br>Status ${r.status} · ${esc(r.grid || r.zone)}<br>X ${r.x} · Y ${r.y}${r.z != null ? ' · Z ' + r.z : ''}<br>Depth ${fmt(mm(r))} mm`; };
+  draw('spXY', {tooltip: {trigger: 'item', formatter: tip}, legend: legend({right: 170}), grid: grid({top: 40, bottom: 50, right: 40}),
+    toolbox: toolbox({brush: {type: ['rect', 'polygon', 'clear'], title: {rect: 'Rectangle Brush', polygon: 'Lasso Brush', clear: 'Clear Selection'}}, dataZoom: {title: {zoom: 'ZoneZoom', back: 'Restore'}}}),
+    brush: {xAxisIndex: 'all', yAxisIndex: 'all', brushStyle: {borderWidth: 1, color: 'rgba(37,99,235,.12)', borderColor: '#2563eb'}, outOfBrush: {colorAlpha: .15}},
+    dataZoom: [{type: 'inside', xAxisIndex: 0}, {type: 'inside', yAxisIndex: 0}, {type: 'slider', xAxisIndex: 0, bottom: 4, height: 14}, {type: 'slider', yAxisIndex: 0, right: 4, width: 14}],
+    xAxis: {type: 'value', name: 'X', nameLocation: 'middle', nameGap: 24, scale: true, splitLine: {lineStyle: {type: 'dashed', opacity: .5}}}, yAxis: {type: 'value', name: 'Y', nameLocation: 'middle', nameGap: 30, scale: true, splitLine: {lineStyle: {type: 'dashed', opacity: .5}}},
+    series: spSeries.map((rs, i) => ({name: sts[i], type: 'scatter', symbolSize: sz, itemStyle: {color: statusColor(sts[i]), opacity: .75, borderColor: '#fff', borderWidth: .5},
+      emphasis: {focus: 'series', scale: 1.8, itemStyle: {opacity: 1, borderColor: '#0f172a', borderWidth: 1.5}}, blur: {itemStyle: {opacity: .08}},
+      large: rs.length > 4000, data: rs.map(r => [r.x, r.y, mm(r)])}))
+  }, {brush: e => {
+    const sel = []; for (const b of (e.batch || [])) for (const s of (b.selected || [])) for (const i of s.dataIndex) { const r = spSeries[s.seriesIndex] && spSeries[s.seriesIndex][i]; if (r) sel.push(r); }
+    $('spSelInfo').textContent = sel.length ? `Selected ${fmt(sel.length)} clashesClash (showing first 300 clashes)` : 'in X–Y use the chart toolbox brush tool';
+    table('spTable', ['Clash Test', 'Name', 'Status', 'Grid', 'Zone', 'X', 'Y', 'Z', 'Depth mm'],
+      sel.slice(0, 300).map(r => [r.test, r.name, {badge: r.status}, r.grid, r.zone, r.x, r.y, r.z ?? '', +mm(r).toFixed(0)]), {num: [5, 6, 7, 8]});
+  }});
+  const NX = 24, NY = 14, xs = P.map(r => r.x), ys = P.map(r => r.y);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const bx = (x1 - x0) / NX || 1, by = (y1 - y0) / NY || 1, bins = new Map();
+  for (const r of P) { const i = Math.min(NX - 1, Math.floor((r.x - x0) / bx)), j = Math.min(NY - 1, Math.floor((r.y - y0) / by)); bins.set(i + ',' + j, (bins.get(i + ',' + j) || 0) + 1); }
+  const hd = [...bins].map(([k, v]) => [...k.split(',').map(Number), v]);
+  draw('spHeat', {tooltip: {formatter: p => `X ${(x0 + p.value[0] * bx).toFixed(1)}–${(x0 + (p.value[0] + 1) * bx).toFixed(1)}<br>Y ${(y0 + p.value[1] * by).toFixed(1)}–${(y0 + (p.value[1] + 1) * by).toFixed(1)}<br><b>${p.value[2]}</b> clashesClash`},
+    grid: grid({top: 16, bottom: 50}), xAxis: {type: 'category', data: Array.from({length: NX}, (_, i) => (x0 + (i + .5) * bx).toFixed(0)), name: 'X', axisLabel: {fontSize: 9}},
+    yAxis: {type: 'category', data: Array.from({length: NY}, (_, j) => (y0 + (j + .5) * by).toFixed(0)), name: 'Y', axisLabel: {fontSize: 9}},
+    visualMap: {min: 0, max: Math.max(1, ...hd.map(d => d[2])), calculable: true, orient: 'horizontal', left: 'center', bottom: 0, itemHeight: 160,
+      inRange: {color: ['#fefce8', '#fde047', '#f97316', '#dc2626', '#7f1d1d']}},
+    series: [{type: 'heatmap', data: hd, emphasis: {itemStyle: {borderColor: '#0f172a', borderWidth: 1.5}}}]});
+  const Z = P.filter(r => r.z != null);
+  if (!Z.length) empty('spXZ', 'No Z coordinates');
+  else draw('spXZ', {tooltip: {trigger: 'item', formatter: p => { const r = p.data[2]; return `${esc(r.name)} · ${esc(r.test)}<br>X ${r.x} · Z ${r.z}`; }}, legend: legend(), grid: grid({top: 40, bottom: 28}),
+    toolbox: toolbox({dataZoom: {title: {zoom: 'ZoneZoom', back: 'Restore'}}}), dataZoom: [{type: 'inside', xAxisIndex: 0}, {type: 'inside', yAxisIndex: 0}],
+    xAxis: {type: 'value', name: 'X', nameLocation: 'middle', nameGap: 24, scale: true, splitLine: {lineStyle: {type: 'dashed', opacity: .5}}}, yAxis: {type: 'value', name: 'Z (Elevation)', nameLocation: 'middle', nameGap: 30, scale: true, splitLine: {lineStyle: {type: 'dashed', opacity: .5}}},
+    series: sts.map(s => ({name: s, type: 'scatter', symbolSize: 6, itemStyle: {color: statusColor(s), opacity: .7}, emphasis: {focus: 'series', scale: 2}, blur: {itemStyle: {opacity: .08}},
+      data: Z.filter(r => r.status === s).map(r => [r.x, r.z, r])}))});
+  if (!$('spTable').firstChild || $('spTable').querySelector('td.hint') || $('spTable').textContent.includes('coordinates')) table('spTable', ['Note'], [['Use the brush tool in the X–Y chart to select clashes; results will appear here.']]);
+}
+
+/* ================= 8. Chart builder ================= */
+let builderPivot = {heads: [], rows: []};
+function metricFn(m) {
+  const mm = r => r.dist == null ? null : Math.abs(r.dist) * (Math.abs(r.dist) < 5 ? 1000 : 1);
+  return {count: rs => rs.length, unique: rs => new Set(rs.map(r => r.key)).size, open: rs => rs.filter(r => r.open).length,
+    closed: rs => rs.filter(r => r.closed).length, rate: rs => rs.length ? +pct(rs.filter(r => r.closed).length, rs.length).toFixed(1) : 0,
+    dist: rs => { const v = rs.map(mm).filter(x => x != null); return v.length ? +(sum(v) / v.length).toFixed(1) : 0; }}[m];
+}
+function pageBuilder() {
+  const RR = $('bScope').value === 'snap' ? snapRecords(S.cur) : S.cur;
+  const X = $('bX').value, SD = $('bS').value === X ? '' : $('bS').value, M = $('bM').value, T = $('bT').value, top = +$('bTop').value, sortBy = $('bSort').value, labels = $('bLabels').checked;
+  const mf = metricFn(M), mName = $('bM').selectedOptions[0].textContent;
+  const gx = new Map(); for (const r of RR) { if (!gx.has(r[X])) gx.set(r[X], []); gx.get(r[X]).push(r); }
+  let xs = [...gx.keys()].map(k => [k, mf(gx.get(k))]);
+  if (sortBy === 'name' || X === 'date') xs.sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  else xs.sort((a, b) => sortBy === 'asc' ? a[1] - b[1] : b[1] - a[1]);
+  if (X === 'status') xs.sort((a, b) => STATUS_ORDER.indexOf(a[0]) - STATUS_ORDER.indexOf(b[0]));
+  if (X === 'severity') xs.sort((a, b) => SEV_ORDER.indexOf(a[0]) - SEV_ORDER.indexOf(b[0]));
+  const truncated = xs.length > top; xs = xs.slice(0, top);
+  const cats = xs.map(e => String(e[0]));
+  let sers = [];
+  if (SD) { const t = new Map(); for (const r of RR) if (gx.has(r[X]) && cats.includes(String(r[X]))) t.set(r[SD], (t.get(r[SD]) || 0) + 1);
+    sers = [...t].sort((a, b) => b[1] - a[1]).slice(0, 15).map(e => String(e[0]));
+    if (SD === 'status') sers = orderStatus(sers); if (SD === 'date') sers.sort(); }
+  const cell = (c, s) => mf(gx.get(xs[cats.indexOf(c)][0]).filter(r => !SD || String(r[SD]) === s));
+  const M2 = SD ? sers.map(s => cats.map(c => cell(c, s))) : [cats.map((_, i) => xs[i][1])];
+  const names = SD ? sers : [mName];
+  const color = (s, i) => SD === 'status' ? statusColor(s) : PALETTE[i % PALETTE.length];
+  builderPivot = {heads: [DIMS[X], ...(SD ? sers : []), 'Total ' + mName], rows: cats.map((c, i) => [c, ...(SD ? sers.map((_, j) => M2[j][i]) : []), xs[i][1]])};
+  table('bTable', builderPivot.heads, builderPivot.rows, {num: builderPivot.heads.map((_, i) => i).slice(1)});
+  if (truncated) $('bTable').insertAdjacentHTML('beforeend', '<div class="hint" style="padding:6px 10px">Showing first ' + top + ' items (adjust in “Top” settings)</div>');
+  if (!cats.length) return empty('bChart');
+  const lab = {show: labels, fontSize: 10}, emph = {focus: 'series', blurScope: 'coordinateSystem'}, blur = {itemStyle: {opacity: .15}, lineStyle: {opacity: .12}};
+  const xCat = {type: 'category', data: cats, axisLabel: {interval: 0, rotate: cats.length > 8 ? 35 : 0, width: 120, overflow: 'truncate', fontSize: 11}};
+  const yVal = {type: 'value', splitLine: {lineStyle: {type: 'dashed'}}};
+  const click = {click: p => { if (FILTER_DIMS.includes(X) && cats.includes(p.name)) crossFilter(X, p.name, ctrl(p)); }};
+  const cart = (type, extra = {}) => draw('bChart', Object.assign({tooltip: {trigger: 'axis', axisPointer: {type: 'shadow'}}, legend: legend({right: 120}), grid: grid({top: 44}),
+    toolbox: toolbox({magicType: {type: ['line', 'bar', 'stack'], title: {line: 'Line', bar: 'Bar', stack: 'Stacked'}}}), dataZoom: cats.length > 30 ? [{type: 'slider', bottom: 2, height: 14}, {type: 'inside'}] : []}, extra), click);
+  const one = names.length === 1;
+  switch (T) {
+    case 'bar': case 'stack': case 'line': case 'area': case 'stackarea': {
+      const isLine = ['line', 'area', 'stackarea'].includes(T), stack = (T === 'stack' || T === 'stackarea') ? 's' : undefined;
+      cart(T, {xAxis: Object.assign(xCat, {boundaryGap: !isLine}), yAxis: yVal, series: names.map((n, i) => ({name: n, type: isLine ? 'line' : 'bar', stack, smooth: isLine,
+        symbolSize: 7, barMaxWidth: 40, label: Object.assign({position: stack && !isLine ? 'inside' : 'top'}, lab), areaStyle: T === 'line' ? undefined : (isLine ? {opacity: .35} : undefined),
+        itemStyle: Object.assign({color: one ? undefined : color(n, i)}, isLine ? {} : {borderRadius: stack ? 0 : [4, 4, 0, 0]}),
+        colorBy: one && !isLine ? 'data' : 'series', emphasis: Object.assign({scale: 1.8}, emph), blur, data: M2[i]}))}); break; }
+    case 'pct': {
+      const tot = cats.map((_, k) => sum(M2.map(a => a[k])) || 1);
+      cart(T, {tooltip: {trigger: 'axis', axisPointer: {type: 'shadow'}, valueFormatter: v => v + '%'}, xAxis: xCat, yAxis: {type: 'value', max: 100, axisLabel: {formatter: '{value}%'}},
+        series: names.map((n, i) => ({name: n, type: 'bar', stack: 'p', barMaxWidth: 40, itemStyle: {color: color(n, i)}, label: Object.assign({position: 'inside', formatter: p => p.value >= 6 ? p.value + '%' : ''}, lab),
+          emphasis: emph, blur, data: M2[i].map((v, k) => +(v / tot[k] * 100).toFixed(1))}))}); break; }
+    case 'hbar':
+      cart(T, {xAxis: yVal, yAxis: {type: 'category', data: cats, inverse: true, axisLabel: axisLabel(150)}, dataZoom: [],
+        series: names.map((n, i) => ({name: n, type: 'bar', stack: SD ? 's' : undefined, barMaxWidth: 20, colorBy: one ? 'data' : 'series', itemStyle: {color: one ? undefined : color(n, i), borderRadius: SD ? 0 : [0, 5, 5, 0]},
+          label: Object.assign({position: SD ? 'inside' : 'right'}, lab), emphasis: emph, blur, data: M2[i]}))}); break;
+    case 'polar':
+      draw('bChart', {tooltip: {trigger: 'item'}, legend: legend(), polar: {radius: [30, '78%'], center: ['50%', '55%']}, angleAxis: {type: 'value', startAngle: 90},
+        radiusAxis: {type: 'category', data: cats, axisLabel: {fontSize: 10, width: 90, overflow: 'truncate'}, z: 10},
+        series: names.map((n, i) => ({name: n, type: 'bar', coordinateSystem: 'polar', stack: SD ? 's' : undefined, colorBy: one ? 'data' : 'series',
+          itemStyle: {color: one ? undefined : color(n, i)}, emphasis: emph, blur, label: {show: labels, position: 'middle', fontSize: 9}, data: M2[i]}))}, click); break;
+    case 'pareto': {
+      const tot = sum(xs.map(e => e[1])) || 1; let acc = 0; const cum = xs.map(e => +((acc += e[1]) / tot * 100).toFixed(1));
+      draw('bChart', {tooltip: {trigger: 'axis', axisPointer: {type: 'cross'}}, legend: legend(), grid: grid({top: 44}), xAxis: xCat,
+        yAxis: [yVal, {type: 'value', max: 100, axisLabel: {formatter: '{value}%'}, splitLine: {show: false}}],
+        series: [{name: mName, type: 'bar', barMaxWidth: 40, itemStyle: {color: '#3b82f6', borderRadius: [4, 4, 0, 0]}, label: lab, data: xs.map(e => e[1]), emphasis: {focus: 'self'}},
+          {name: 'Cumulative Share', type: 'line', yAxisIndex: 1, smooth: true, symbolSize: 7, itemStyle: {color: '#ef4444'}, label: {show: labels, formatter: '{c}%', fontSize: 10}, data: cum,
+            markLine: {symbol: 'none', data: [{yAxis: 80}], label: {formatter: '80%'}, lineStyle: {type: 'dashed', color: '#f97316'}}}]}, click); break; }
+    case 'pictorial':
+      draw('bChart', {tooltip: {trigger: 'axis', axisPointer: {type: 'none'}}, grid: grid({top: 30}), xAxis: Object.assign(xCat, {axisTick: {show: false}, axisLine: {show: false}}),
+        yAxis: {type: 'value', splitLine: {show: false}, axisLabel: {show: false}},
+        series: [{type: 'pictorialBar', symbol: 'path://M0,10 L10,10 C5.5,10 5.5,5 5,0 C4.5,5 4.5,10 0,10 z', barCategoryGap: '-60%', itemStyle: {opacity: .6},
+          emphasis: {itemStyle: {opacity: 1}}, label: {show: true, position: 'top', fontSize: 11, fontWeight: 'bold'}, colorBy: 'data', data: xs.map(e => e[1])}]}, click); break;
+    case 'pie': case 'donut': case 'rose':
+      draw('bChart', {tooltip: {trigger: 'item', formatter: p => `${p.name}<br><b>${fmt(p.value)}</b> (${p.percent}%)`}, legend: legend({type: 'scroll', orient: 'vertical', left: 'left', top: 30, right: 'auto'}),
+        series: [{type: 'pie', radius: T === 'pie' ? '70%' : ['38%', '72%'], roseType: T === 'rose' ? 'area' : undefined, center: ['58%', '54%'],
+          itemStyle: {borderColor: '#fff', borderWidth: 2, borderRadius: T === 'pie' ? 0 : 6}, label: {formatter: '{b}: {d}%', fontSize: 11},
+          emphasis: {scaleSize: 12, itemStyle: {shadowBlur: 15, shadowColor: 'rgba(0,0,0,.3)'}},
+          data: xs.map(e => ({name: String(e[0]), value: e[1], itemStyle: X === 'status' ? {color: statusColor(e[0])} : undefined}))}]}, click); break;
+    case 'funnel':
+      draw('bChart', {tooltip: {trigger: 'item', formatter: '{b}<br><b>{c}</b>'}, legend: legend(),
+        series: [{type: 'funnel', left: '12%', right: '12%', top: 40, bottom: 10, sort: 'descending', gap: 3, label: {position: 'inside', formatter: '{b} {c}'},
+          emphasis: {label: {fontSize: 14}}, data: xs.map(e => ({name: String(e[0]), value: e[1]}))}]}, click); break;
+    case 'treemap': case 'sunburst': {
+      const data = cats.map((c, i) => ({name: c, value: xs[i][1], children: SD ? sers.map((s, j) => ({name: s, value: M2[j][i], itemStyle: SD === 'status' ? {color: statusColor(s)} : undefined})).filter(k => k.value > 0) : undefined}));
+      draw('bChart', {tooltip: {formatter: p => `${(p.treePathInfo || []).slice(1).map(x => x.name).join(' › ')}<br><b>${fmt(p.value)}</b>`},
+        series: [T === 'treemap'
+          ? {type: 'treemap', name: 'All', data, top: 30, bottom: 30, nodeClick: 'zoomToNode', breadcrumb: {bottom: 4}, label: {formatter: '{b}\n{c}'}, upperLabel: {show: true, height: 20, color: '#fff'},
+             levels: [{itemStyle: {gapWidth: 3, borderWidth: 0}, upperLabel: {show: false}}, {itemStyle: {gapWidth: 1, borderWidth: 3, borderColor: '#475569'}, colorSaturation: [.35, .55]}]}
+          : {type: 'sunburst', data, radius: [30, '92%'], nodeClick: 'rootToNode', emphasis: {focus: 'ancestor'}, itemStyle: {borderColor: '#fff', borderWidth: 2}, label: {rotate: 'radial', fontSize: 10, minAngle: 6}}]}); break; }
+    case 'heatmap': {
+      const ss = SD ? sers : ['(Select a series dimension)'], data = [];
+      ss.forEach((s, j) => cats.forEach((c, i) => data.push([i, j, SD ? M2[j][i] : xs[i][1]])));
+      draw('bChart', {tooltip: {formatter: p => `${ss[p.value[1]]} · ${cats[p.value[0]]}<br><b>${fmt(p.value[2])}</b>`}, grid: grid({top: 20, bottom: 56}),
+        xAxis: Object.assign(xCat, {splitArea: {show: true}}), yAxis: {type: 'category', data: ss, axisLabel: axisLabel(140), splitArea: {show: true}},
+        visualMap: {min: 0, max: Math.max(1, ...data.map(d => d[2])), calculable: true, orient: 'horizontal', left: 'center', bottom: 0, itemHeight: 160, inRange: {color: ['#f8fafc', '#a5f3fc', '#0ea5e9', '#1e3a8a']}},
+        series: [{type: 'heatmap', data, label: {show: data.length <= 400, fontSize: 10}, emphasis: {itemStyle: {shadowBlur: 10, shadowColor: 'rgba(0,0,0,.4)'}}}]}); break; }
+    case 'radar': {
+      if (cats.length < 3) return empty('bChart', 'Radar chart requires at least 3 categories');
+      const mx = Math.max(1, ...M2.flat());
+      draw('bChart', {tooltip: {trigger: 'item'}, legend: legend(), radar: {center: ['50%', '56%'], radius: '66%', indicator: cats.map(c => ({name: c.length > 16 ? c.slice(0, 15) + '…' : c, max: Math.ceil(mx * 1.1)})), axisName: {color: '#475569'}},
+        series: [{type: 'radar', areaStyle: {opacity: .12}, emphasis: {focus: 'series', lineStyle: {width: 4}, areaStyle: {opacity: .35}}, blur: {lineStyle: {opacity: .1}},
+          data: names.map((n, i) => ({name: n, value: M2[i], itemStyle: {color: color(n, i)}}))}]}); break; }
+  }
+}
+
+/* ================= 9. Details ================= */
+const DT_COLS = [['date', 'Detection Date'], ['file', 'File'], ['test', 'Clash Test'], ['name', 'Clash Name'], ['status', 'Status'], ['d1', 'Clash 1'], ['d2', 'Clash 2'],
+  ['zone', 'Zone / Level'], ['grid', 'Grid'], ['group', 'Group'], ['dist', 'Distance'], ['item1', 'Item 1'], ['item2', 'Item 2'], ['id', 'Clash ID']];
+function sortedDetails() {
+  const k = S.dt.sortKey, d = S.dt.sortDir;
+  return [...S.cur].sort((a, b) => { const x = a[k], y = b[k]; if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1;
+    return (typeof x === 'number' ? x - y : String(x).localeCompare(String(y), undefined, {numeric: true})) * d; });
+}
+function pageDetails() {
+  const rows = sortedDetails(), size = S.printing ? 200 : +$('dtSize').value, pages = Math.max(1, Math.ceil(rows.length / size));
+  S.dt.page = Math.min(S.dt.page, pages - 1);
+  const slice = S.printing ? rows.slice(0, 200) : rows.slice(S.dt.page * size, (S.dt.page + 1) * size);
+  $('dtInfo').textContent = `Total ${fmt(rows.length)} records (affected byAllfilters)` + (S.printing && rows.length > 200 ? ', PDF includes first 200 clashes, export full data as CSV' : '');
+  $('dtPage').textContent = `${S.dt.page + 1} / ${pages}`;
+  table('dtTable', DT_COLS.map(c => c[1]), slice.map(r => DT_COLS.map(([k]) => k === 'status' ? {badge: r.status} : (r[k] ?? ''))), {
+    num: [10], sortCol: DT_COLS.findIndex(c => c[0] === S.dt.sortKey), sortDir: S.dt.sortDir,
+    onSort: i => { const k = DT_COLS[i][0]; S.dt.sortDir = S.dt.sortKey === k ? -S.dt.sortDir : 1; S.dt.sortKey = k; S.dt.page = 0; pageDetails(); }});
+}
+
+/* ================= 10. Definitions ================= */
+function pageDefs() {
+  table('defTable', ['Metric / Concept', 'Definition and Notes'], [
+    ['Detection Date', 'Parsed from the filename (YYYYMMDD, e.g. 20250102.xml). Invalid or missing dates appear as Undated.'],
+    ['Clash Record Count', 'Counts valid clash results only: New, Active or Resolved. Reviewed, Approved and all other statuses are excluded. Dates are not deduplicated.'],
+    ['Snapshot Scope', 'Overview, Discipline Matrix, Hierarchy Analysis, Spatial AnalysisDefault to the latest detection date; select any date or all dates in the snapshot selector. Trend and comparison views are date-specific.'],
+    ['Open / Closed', 'Open = New + Active. Closed = Resolved only. Reviewed, Approved, Old, Ok and Unknown are excluded. Resolution Rate = Resolved / (New + Active + Resolved). If denominator is zero, show N/A.'],
+    ['New / Removed', 'Matches Clash IDs (GUIDs) between dates; falls back to Test + Clash Name when no ID exists. Regenerated GUIDs can inflate new/removed counts.'],
+    ['Discipline Clash 1 / Clash 2', 'Uses explicit discipline fields where available; otherwise infers disciplines from the Test name (e.g. ARC VS STR).'],
+    ['Zone / Level', 'Uses Zone / Level where available; XML reports derive level from Grid Location.'],
+    ['Clash Severity', 'Classified by absolute Distance. Values below 5 are assumed to be metres and converted to millimetres.'],
+    ['Interaction', 'Click chart elements to cross-filter (Ctrl for multiple selection). Chart toolboxes support chart switching, data view, image export, zoom and brushing.']]);
+  table('dqTable', ['File', 'Detection Date', 'Format', 'Record Count', 'ID', 'Name', 'Status', 'Test', 'Discipline Fields', 'Zone / Level', 'Grid', 'Group', 'X/Y/Z', 'Distance', 'Modified'],
+    S.reports.map(r => { const m = r.mapping || {}, ok = f => m[f] ? '✓' : '—';
+      return [r.file, r.date, r.format, r.count, ok('id'), ok('name'), ok('status'), ok('test'), m.d1 ? '✓' : 'Derived from Test inferred', ok('zone'), ok('grid'), ok('group'), m.x && m.y ? (m.z ? '✓' : 'X/Y') : '—', ok('dist'), r.modified]; }), {num: [3]});
+}
+
+/* ================= wiring ================= */
+const PAGES = {overview: pageOverview, trend: pageTrend, compare: pageCompare, change: pageChange, matrix: pageMatrix,
+  hier: pageHier, spatial: pageSpatial, builder: pageBuilder, details: pageDetails, defs: pageDefs};
+const SNAP_PAGES = ['overview', 'matrix', 'hier', 'spatial'];
+const MS = {};
+
+function renderPage(p) {
+  try { PAGES[p](); } catch (e) { console.error(e); toast('Chart TypeRender error: ' + e.message); }
+  S.dirty.delete(p);
+}
+function update() {
+  S.cur = filtered();
+  updateKpis(); renderChips(); syncSnapshot();
+  S.dirty = new Set(Object.keys(PAGES));
+  renderPage(S.page);
+  $('snapshot').closest('.snap').style.visibility = SNAP_PAGES.includes(S.page) || S.page === 'builder' ? 'visible' : 'hidden';
+}
+function showPage(p) {
+  S.page = p;
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.page === p));
+  document.querySelectorAll('.page').forEach(s => s.classList.toggle('on', s.id === 'p-' + p));
+  $('snapshot').closest('.snap').style.visibility = SNAP_PAGES.includes(p) || p === 'builder' ? 'visible' : 'hidden';
+  if (S.dirty.has(p)) renderPage(p);
+  requestAnimationFrame(() => document.querySelectorAll('#p-' + p + ' .chart').forEach(el => { const c = echarts.getInstanceByDom(el); if (c) c.resize(); }));
+}
+
+function syncFilters() {
+  for (const d of FILTER_DIMS) {
+    const c = countBy(filtered([d]), d);
+    const vals = uniq(S.records.filter(r => r.valid).map(r => r[d]));
+    vals.sort((a, b) => d === 'status' ? STATUS_ORDER.indexOf(a) - STATUS_ORDER.indexOf(b) : String(a).localeCompare(String(b), undefined, {numeric: true}));
+    MS[d].setOptions(vals.map(v => ({v, c: c.get(v) || 0})));
+  }
+  $('q').value = S.F.q; $('from').value = S.F.from; $('to').value = S.F.to;
+  document.querySelectorAll('#stateSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === S.F.state));
+}
+function renderChips() {
+  const host = $('chips'), frag = document.createDocumentFragment();
+  const chip = (text, clear) => { const c = document.createElement('span'); c.className = 'chip'; c.append(text);
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = '✕'; b.setAttribute('aria-label', 'Remove filter ' + text);
+    b.addEventListener('click', () => { clear(); syncFilters(); update(); }); c.append(b); frag.append(c); };
+  for (const d of FILTER_DIMS) if (S.F[d].size) { const v = [...S.F[d]]; chip(`${DIMS[d]}: ${v.slice(0, 3).join(', ')}${v.length > 3 ? ` and others ${v.length} items` : ''}`, () => S.F[d].clear()); }
+  if (S.F.from || S.F.to) chip(`Date: ${S.F.from || '…'} ~ ${S.F.to || '…'}`, () => { S.F.from = S.F.to = ''; });
+  if (S.F.state !== 'all') chip(S.F.state === 'open' ? 'Open Only' : 'Closed Only', () => { S.F.state = 'all'; });
+  if (S.F.q) chip(`Keyword: ${S.F.q}`, () => { S.F.q = ''; });
+  if (!frag.childNodes.length) { const s = document.createElement('span'); s.className = 'chip none'; s.textContent = 'No filters applied · ClickChart Typea chart element to cross-filter'; frag.append(s); }
+  host.replaceChildren(frag);
+}
+function syncSnapshot() {
+  const ds = datesOf(filteredRaw()), sel = $('snapshot');
+  if (S.snapshot !== 'latest' && S.snapshot !== 'all' && !ds.includes(S.snapshot)) S.snapshot = 'latest';
+  sel.replaceChildren(new Option(`Latest Detection (${ds[ds.length - 1] || '—'})`, 'latest'), ...[...ds].reverse().map(d => new Option(d, d)), new Option('All Selected Dates (Cumulative)', 'all'));
+  sel.value = S.snapshot;
+}
+function resetAll() {
+  for (const d of FILTER_DIMS) S.F[d].clear();
+  Object.assign(S.F, {from: '', to: '', state: 'all', q: ''}); S.snapshot = 'latest';
+  syncFilters(); update(); toast('All filters cleared');
+}
+
+async function refresh(silent = false) {
+  try {
+    if (location.protocol === 'file:') throw new Error('Start python serve_bi.py and open http://localhost:8080/ (do not open the HTML file directly).');
+    const res = await fetch('api/reports', {cache: 'no-store'});
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const js = await res.json();
+    const sig = JSON.stringify((js.reports || []).map(r => [r.file, r.modified, r.count]));
+    if (silent && sig === S.sig) return;
+    const isNew = S.sig && sig !== S.sig; S.sig = sig;
+    S.reports = js.reports || []; S.records = normalize(S.reports);
+    S.reports.forEach(r => { delete r.rows; });
+    const errs = (js.errors || []).map(e => `⚠ ${e.file}: ${e.error}`);
+    const und = S.reports.filter(r => r.date === 'Undated').map(r => `⚠ ${r.file}: Filename does not contain a YYYYMMDD date`);
+    $('msg').textContent = [...errs, ...und].join('\n');
+    $('dataInfo').textContent = `${S.reports.length} reports · ${fmt(S.records.filter(r => r.valid).length)} valid clash results · ${datesOf(S.records).length} detection dates · Updated at ${new Date().toLocaleTimeString()}`;
+    if (!S.reports.length) $('msg').textContent = 'clash_data Filefolder has noReport.Upload or use FTP to add a file named YYYYMMDD named CSV / XLSX / XML File.';
+    syncFilters(); update();
+    if (isNew) toast('New data detected, Updated');
+  } catch (e) {
+    $('msg').textContent = 'Unable to load data:' + e.message;
+    $('dataInfo').textContent = 'Not connected to data server';
+    if (!silent) { S.cur = []; updateKpis(); renderPage(S.page); }
+  }
+}
+async function upload(files) {
+  let ok = 0;
+  for (const f of files) {
+    try {
+      toast('Uploading ' + f.name + ' …');
+      const res = await fetch('api/upload', {method: 'POST', headers: {'X-Filename': encodeURIComponent(f.name), 'Content-Type': 'application/octet-stream'}, body: f});
+      const js = await res.json(); if (!res.ok) throw new Error(js.error || 'HTTP ' + res.status);
+      ok++; if (js.warning) $('msg').textContent += `\n⚠ ${f.name}: ${js.warning}`;
+    } catch (e) { $('msg').textContent += `\n✕ ${f.name}: ${e.message}`; }
+  }
+  if (ok) { await refresh(); toast(`Uploaded ${ok} files`); }
+}
+
+/* ---------- share view (URL hash) ---------- */
+function viewState() {
+  const f = {}; for (const d of FILTER_DIMS) if (S.F[d].size) f[d] = [...S.F[d]];
+  return {p: S.page, f, from: S.F.from, to: S.F.to, st: S.F.state, q: S.F.q, snap: S.snapshot};
+}
+function applyView(v) {
+  if (!v) return;
+  for (const d of FILTER_DIMS) S.F[d] = new Set((v.f && v.f[d]) || []);
+  Object.assign(S.F, {from: v.from || '', to: v.to || '', state: v.st || 'all', q: v.q || ''}); S.snapshot = v.snap || 'latest';
+  if (v.p && PAGES[v.p]) S.page = v.p;
+}
+function readHash() { try { const m = /#v=(.+)$/.exec(location.hash); return m ? JSON.parse(decodeURIComponent(escape(atob(m[1])))) : null; } catch { return null; } }
+async function shareView() {
+  const url = location.origin + location.pathname + '#v=' + btoa(unescape(encodeURIComponent(JSON.stringify(viewState()))));
+  history.replaceState(null, '', url);
+  try { await navigator.clipboard.writeText(url); toast('View link copied. Share it with colleagues.'); } catch { prompt('Copy this link:', url); }
+}
+
+/* ---------- export ---------- */
+function exportCsv() {
+  const rows = sortedDetails();
+  downloadCsv('clash_filtered_' + new Date().toISOString().slice(0, 10) + '.csv', [...DT_COLS.map(c => c[1]), 'X', 'Y', 'Z', 'Closed'],
+    rows.map(r => [...DT_COLS.map(([k]) => r[k] ?? ''), r.x ?? '', r.y ?? '', r.z ?? '', r.closed ? 'Y' : 'N']));
+}
+function filterSummary() {
+  const parts = [];
+  for (const d of FILTER_DIMS) if (S.F[d].size) parts.push(`${DIMS[d]}=${[...S.F[d]].join('/')}`);
+  if (S.F.from || S.F.to) parts.push(`Date ${S.F.from || '…'}~${S.F.to || '…'}`);
+  if (S.F.state !== 'all') parts.push(S.F.state === 'open' ? 'Open Only' : 'Closed Only');
+  if (S.F.q) parts.push('Keyword ' + S.F.q);
+  return parts.join('; ') || 'None';
+}
+let printing = false;
+async function exportPdf() {
+  if (!S.records.length) return toast('No data to export');
+  if (printing) return; printing = true;
+  toast('Preparing PDF, please wait...');
+  S.printing = true; document.body.classList.add('printing');
+  const cover = $('printCover'); cover.replaceChildren();
+  const h = document.createElement('h2'); h.textContent = 'Clash Intelligence · Navisworks Clash Detection Analysis Report';
+  const lines = [`Generated at: ${new Date().toLocaleString()}`, `Data:${S.reports.length} reports (${S.reports.map(r => r.file).join(', ')})`,
+    `Active filters: ${filterSummary()}`, `Snapshot Scope: ${snapLabel(S.cur)}`, `This report includes all ${Object.keys(PAGES).length} analysis pages; the details page lists up to 200 records.`];
+  cover.append(h, ...lines.map(t => { const p = document.createElement('p'); p.textContent = t; return p; }));
+  document.querySelectorAll('.page').forEach(s => s.classList.add('on'));
+  await sleep(80);
+  for (const p of Object.keys(PAGES)) renderPage(p);
+  await sleep(60);
+  Object.values(charts).forEach(c => { if (!c.isDisposed()) c.resize(); });
+  await sleep(400);
+  window.print();
+}
+function finishPrint() {
+  if (!S.printing) return;
+  S.printing = false; printing = false; document.body.classList.remove('printing');
+  S.dirty = new Set(Object.keys(PAGES));
+  showPage(S.page);
+  setTimeout(() => Object.values(charts).forEach(c => { if (!c.isDisposed()) c.resize(); }), 60);
+}
+window.addEventListener('afterprint', finishPrint);
+
+/* ---------- init ---------- */
+function initControls() {
+  for (const d of FILTER_DIMS) MS[d] = new MultiSelect($('msHost'), DIMS[d], S.F[d], () => { syncFilters(); update(); });
+  cmpDatesMS = new MultiSelect($('cmpDatesHost'), 'Comparison Dates (Multi-select)', S.cmp.dates, () => renderPage('compare'));
+  cmpTestsMS = new MultiSelect($('cmpTestsHost'), 'Clash Tests (Multi-select)', S.cmp.tests, () => renderPage('compare'));
+  document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => showPage(b.dataset.page)));
+  document.querySelectorAll('#stateSeg button').forEach(b => b.addEventListener('click', () => { S.F.state = b.dataset.v; syncFilters(); update(); }));
+  document.querySelectorAll('#cmpMode button').forEach(b => b.addEventListener('click', () => {
+    S.cmp.mode = b.dataset.v; document.querySelectorAll('#cmpMode button').forEach(x => x.classList.toggle('on', x === b)); renderPage('compare'); }));
+  let qt; $('q').addEventListener('input', e => { clearTimeout(qt); qt = setTimeout(() => { S.F.q = e.target.value.trim().toLowerCase(); syncFilters(); update(); }, 250); });
+  for (const id of ['from', 'to']) $(id).addEventListener('change', e => { S.F[id] = e.target.value; syncFilters(); update(); });
+  $('snapshot').addEventListener('change', e => { S.snapshot = e.target.value; update(); });
+  $('resetAll').addEventListener('click', resetAll);
+  $('refresh').addEventListener('click', () => refresh(false).then(() => toast('Data refreshed')));
+  $('upload').addEventListener('change', e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) upload(f); });
+  $('exportCsv').addEventListener('click', exportCsv);
+  $('exportPdf').addEventListener('click', exportPdf);
+  $('shareView').addEventListener('click', shareView);
+  $('togglePane').addEventListener('click', () => { document.querySelector('.shell').classList.toggle('collapsed'); setTimeout(() => Object.values(charts).forEach(c => c.resize()), 50); });
+  for (const id of ['cmpAxis', 'cmpMetric', 'cmpSort', 'cmpLabels']) $(id).addEventListener('change', () => renderPage('compare'));
+  for (const id of ['chgBase', 'chgTarget']) $(id).addEventListener('change', () => renderPage('change'));
+  const dimOpts = (sel, list, withNone) => { sel.replaceChildren(...(withNone ? [new Option('(None)', '')] : []), ...list.map(d => new Option(DIMS[d], d))); };
+  dimOpts($('hL1'), HDIMS); dimOpts($('hL2'), HDIMS, true); dimOpts($('hL3'), HDIMS, true);
+  $('hL1').value = 'pair'; $('hL2').value = 'test'; $('hL3').value = 'status';
+  for (const id of ['hL1', 'hL2', 'hL3', 'hMetric', 'hTop']) $(id).addEventListener('change', () => renderPage('hier'));
+  dimOpts($('bX'), HDIMS); dimOpts($('bS'), HDIMS, true); $('bX').value = 'test'; $('bS').value = 'status'; $('bT').value = 'stack';
+  for (const id of ['bX', 'bS', 'bM', 'bT', 'bTop', 'bSort', 'bScope', 'bLabels']) $(id).addEventListener('change', () => renderPage('builder'));
+  $('bExport').addEventListener('click', () => downloadCsv('pivot_' + $('bX').value + '.csv', builderPivot.heads, builderPivot.rows));
+  $('dtSize').addEventListener('change', () => { S.dt.page = 0; pageDetails(); });
+  $('dtPrev').addEventListener('click', () => { S.dt.page = Math.max(0, S.dt.page - 1); pageDetails(); });
+  $('dtNext').addEventListener('click', () => { S.dt.page++; pageDetails(); });
+  let timer; $('autoRefresh').addEventListener('change', e => { clearInterval(timer); if (e.target.checked) { timer = setInterval(() => refresh(true), 60000); toast('Auto-refresh enabled (checks every 60 seconds)'); } });
+}
+
+if (typeof echarts === 'undefined') { document.body.insertAdjacentHTML('afterbegin', '<p style="background:#fee2e2;padding:12px;margin:0">Missing vendor/echarts.min.js. Please extract the complete package.</p>'); return; }
+initControls();
+applyView(readHash());
+showPage(S.page);
+refresh().then(() => showPage(S.page));
+window.__clashBI = S; // for troubleshooting in the browser console
+})();
