@@ -11,11 +11,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const PALETTE = ['#3b82f6','#14b8a6','#f59e0b','#8b5cf6','#ef4444','#22c55e','#0ea5e9','#ec4899','#64748b','#84cc16','#f97316','#6366f1','#06b6d4','#a855f7','#eab308','#10b981'];
 const STATUS_ORDER = ['New','Active','Reviewed','Approved','Resolved','Unknown'];
-const STATUS_COLOR = {Open:'#ef4444',Closed:'#22c55e',New:'#ef4444',Active:'#f59e0b',Reviewed:'#3b82f6',Approved:'#8b5cf6',Resolved:'#22c55e',Unknown:'#94a3b8'};
+const STATUS_COLOR = {New:'#ef4444',Active:'#f59e0b',Reviewed:'#3b82f6',Approved:'#8b5cf6',Resolved:'#22c55e',Unknown:'#94a3b8'};
 const statusColor = s => STATUS_COLOR[s] || PALETTE[(s.length * 7) % PALETTE.length];
 const DIMS = {date:'Detection Date', file:'Report File', test:'Clash Test', status:'Status', d1:'Clash 1 Discipline', d2:'Clash 2 Discipline',
-  pair:'Discipline Pair', zone:'Zone / Level', group:'Clash Group', severity:'Clash Depth'};
-const FILTER_DIMS = ['date','file','test','status','d1','d2','zone','group'];
+  pair:'Discipline Pair', zone:'Zone / Level', levelZ:'Level (Z)', group:'Clash Group', severity:'Clash Depth'};
+const FILTER_DIMS = ['date','file','test','status','d1','d2','zone','levelZ','group'];
 
 /* ---------- field recognition ---------- */
 const nk = s => String(s).toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
@@ -44,8 +44,7 @@ function mapFields(rows) {
 const STATUS_MAP = {new:'New',active:'Active',reviewed:'Reviewed',approved:'Approved',resolved:'Resolved',
   '\u65b0\u5efa':'New','\u6d3b\u52a8':'Active','\u5df2\u5ba1\u9605':'Reviewed','\u5df2\u6838\u51c6':'Approved','\u5df2\u89e3\u51b3':'Resolved'};
 function normStatus(s) { s = esc(s).trim(); if (!s) return 'Unknown'; return STATUS_MAP[s.toLowerCase()] || s.charAt(0).toUpperCase() + s.slice(1); }
-const isOpen = s => s === 'New' || s === 'Active';
-const isClosed = s => s === 'Resolved';
+const isClosed = s => s === 'Resolved' || s === 'Approved' || /closed|resolved|approved|\u5173\u95ed|\u89e3\u51b3|\u6838\u51c6/i.test(s);
 function splitTest(t) {
   const m = /(.+?)\s+(?:vs\.?|v\.s\.?|against|\u5bf9)\s+(.+)/i.exec(t || '');
   if (!m) return ['Unknown', 'Unknown'];
@@ -60,27 +59,62 @@ function severity(d) {
 const SEV_ORDER = ['< 10 mm','10–50 mm','50–100 mm','100–200 mm','≥ 200 mm','Unknown'];
 const num = v => { const n = parseFloat(String(v ?? '').replace(/,/g, '')); return isFinite(n) ? n : null; };
 
-function flattenNavisXlsx(rows) {
-  if (!rows.length || !Object.prototype.hasOwnProperty.call(rows[0], 'name3') ||
-      !Object.prototype.hasOwnProperty.call(rows[0], 'resultstatus')) return rows;
-  const v = x => x == null ? '' : String(x).trim();
-  const out = [];
-  for (const r of rows) {
-    const grouped = Boolean(v(r.guid25));
-    const id = grouped ? v(r.guid25) : v(r.guid);
-    if (!id) continue;
-    out.push({'Clash ID':id,'Clash Name':grouped?v(r.name24):v(r.name9),
-      'Status':grouped?v(r.resultstatus27||r.status26):v(r.resultstatus||r.status10),
-      'Clash Test':v(r.name3),'Group Name':grouped?v(r.parentgroup||r.name11):'',
-      'X':grouped?r.x28:r.x,'Y':grouped?r.y29:r.y,'Z':grouped?r.z30:r.z});
+let configuredLevels = [];
+function levelFromZ(z) {
+  if (z === null || !Number.isFinite(z) || !configuredLevels.length) return 'Unassigned';
+  let result = 'Unassigned';
+  for (const level of configuredLevels) {
+    if (z >= level.z) result = level.name;
+    else break;
   }
-  return out;
+  return result;
+}
+function assignLevels() {
+  for (const r of S.records) r.levelZ = levelFromZ(r.z);
+  if (S.F.levelZ) for (const v of [...S.F.levelZ])
+    if (!S.records.some(r => r.levelZ === v)) S.F.levelZ.delete(v);
+}
+async function fetchLevels() {
+  const res = await fetch('api/levels', {cache:'no-store'});
+  if (!res.ok) throw new Error('Unable to load shared level definitions');
+  const json = await res.json();
+  configuredLevels = Array.isArray(json.levels) ? json.levels.slice().sort((a,b)=>a.z-b.z) : [];
+  assignLevels(); drawLevelEditor();
+}
+function drawLevelEditor() {
+  const host = $('levelRows'); if (!host) return;
+  host.replaceChildren();
+  for (const level of configuredLevels) addLevelRow(level.name, level.z);
+  const zAvailable = S.records.filter(r=>r.z!==null && Number.isFinite(r.z)).length;
+  $('levelCoverage').textContent = `${configuredLevels.length} levels defined. ${zAvailable} / ${S.records.length} clash results have valid Z coordinates. Level boundaries are lower-inclusive and upper-exclusive.`;
+}
+function addLevelRow(name='', z='') {
+  const host = $('levelRows'), tr=document.createElement('tr');
+  const n=document.createElement('input'); n.type='text'; n.value=name; n.placeholder='e.g. Level 1'; n.maxLength=80; n.setAttribute('aria-label','Level name');
+  const v=document.createElement('input'); v.type='number'; v.step='any'; v.value=z; v.placeholder='e.g. 12.5'; v.setAttribute('aria-label','Minimum Z');
+  const del=document.createElement('button'); del.type='button'; del.className='remove-level'; del.textContent='Remove'; del.addEventListener('click',()=>tr.remove());
+  for (const node of [n,v,del]) {const td=document.createElement('td');td.append(node);tr.append(td)}host.append(tr);
+}
+async function saveLevels() {
+  const rows=[...$('levelRows').querySelectorAll('tr')].map(tr=>{
+    const [n,z]=tr.querySelectorAll('input');
+    return {name:n.value.trim(), z:z.value.trim()===''?NaN:Number(z.value)};
+  });
+  const names=new Set(), elev=new Set();
+  for (const r of rows) {
+    if (!r.name || !Number.isFinite(r.z)) throw new Error('Every level needs a name and numeric Z');
+    if (names.has(r.name.toLowerCase()) || elev.has(r.z)) throw new Error('Duplicate name or Z elevation');
+    names.add(r.name.toLowerCase());elev.add(r.z);
+  }
+  const res=await fetch('api/levels',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(rows)});
+  const data=await res.json();if(!res.ok) throw new Error(data.error || 'Save failed');
+  configuredLevels=data.levels;assignLevels();drawLevelEditor();syncFilters();update();
+  $('levelMessage').textContent='Saved. Shared with all LAN users.';
 }
 function normalize(reports) {
   const out = [];
   for (const rep of reports) {
-    rep.rows = flattenNavisXlsx(rep.rows || []); rep.count = rep.rows.length;
-    const m = mapFields(rep.rows); rep.mapping = m;
+    const m = mapFields(rep.rows || []); rep.mapping = m;
     const g = (r, f) => m[f] ? esc(r[m[f]]).trim() : '';
     for (const r of rep.rows || []) {
       const test = g(r, 'test') || 'Unknown';
@@ -96,13 +130,13 @@ function normalize(reports) {
         dist, severity: severity(dist), assigned: g(r, 'assigned')});
     }
   }
-  for (const r of out) { r.open = isOpen(r.status); r.closed = isClosed(r.status); r.valid = r.open || r.closed; }
+  for (const r of out) { r.closed = isClosed(r.status); r.levelZ = levelFromZ(r.z); }
   return out;
 }
 
 /* ---------- state ---------- */
 const S = {reports: [], records: [], cur: [], page: 'overview', snapshot: 'latest', printing: false, sig: '',
-  F: {date:new Set(), file:new Set(), test:new Set(), status:new Set(), d1:new Set(), d2:new Set(), zone:new Set(), group:new Set(),
+  F: {date:new Set(), file:new Set(), test:new Set(), status:new Set(), d1:new Set(), d2:new Set(), zone:new Set(), levelZ:new Set(), group:new Set(),
       from:'', to:'', state:'all', q:''},
   cmp: {dates:new Set(), tests:new Set(), mode:'line'}, dt: {page:0, sortKey:'date', sortDir:-1}, dirty: new Set()};
 
@@ -113,7 +147,7 @@ function pass(r, except = []) {
     if (F.from && (r.date === 'Undated' || r.date < F.from)) return false;
     if (F.to && (r.date === 'Undated' || r.date > F.to)) return false;
   }
-  if (F.state === 'open' && !r.open) return false;
+  if (F.state === 'open' && r.closed) return false;
   if (F.state === 'closed' && !r.closed) return false;
   if (F.q) {
     const q = F.q;
@@ -121,12 +155,11 @@ function pass(r, except = []) {
   }
   return true;
 }
-const filteredRaw = (except = []) => S.records.filter(r => pass(r, except));
-const filtered = (except = []) => filteredRaw(except).filter(r => r.valid);
+const filtered = (except = []) => S.records.filter(r => pass(r, except));
 const datesOf = R => uniq(R.map(r => r.date)).sort();
 function snapRecords(R) {
   if (S.snapshot === 'all') return R;
-  const ds = datesOf(filteredRaw());
+  const ds = datesOf(R);
   const d = S.snapshot === 'latest' ? ds[ds.length - 1] : S.snapshot;
   return R.filter(r => r.date === d);
 }
@@ -300,18 +333,17 @@ function renderKpis(host, list) {
   host.replaceChildren(frag);
 }
 function updateKpis() {
-  const R = S.cur, ds = datesOf(filteredRaw()), L = ds[ds.length - 1], P = ds[ds.length - 2];
+  const R = S.cur, ds = datesOf(R), L = ds[ds.length - 1], P = ds[ds.length - 2];
   const LR = R.filter(r => r.date === L), PR = P ? R.filter(r => r.date === P) : [];
-  const lo = LR.filter(r => r.open).length, po = PR.filter(r => r.open).length;
-  const rate = pct(LR.filter(r => r.closed).length, LR.length), prate = pct(PR.filter(r => r.closed).length, PR.length);
+  const lo = LR.filter(r => !r.closed).length, po = PR.filter(r => !r.closed).length;
+  const rate = pct(LR.length - lo, LR.length), prate = pct(PR.length - po, PR.length);
   const kL = keySet(R, L), kP = P ? keySet(R, P) : new Set();
-  const previousOpen = new Set(PR.filter(r => r.open).map(r => r.key));
-  const nNew = P ? uniq(LR.filter(r => r.open).map(r => r.key)).filter(k => !previousOpen.has(k)).length : null, nGone = P ? [...kP].filter(k => !kL.has(k)).length : null;
+  const nNew = P ? [...kL].filter(k => !kP.has(k)).length : null, nGone = P ? [...kP].filter(k => !kL.has(k)).length : null;
   renderKpis($('kpis'), [
     Object.assign(kpi('Latest Clash Count' + (L ? ' · ' + L : ''), fmt(LR.length), P ? LR.length - PR.length : null, '#2563eb')),
     kpi('Open Clashes (Latest)', fmt(lo), P ? lo - po : null, '#f59e0b'),
-    kpi('Resolution Rate (Latest)', LR.length ? fmt(rate) + '%' : 'N/A', P ? +(rate - prate).toFixed(1) : null, '#22c55e', false, ' pt'),
-    {label: 'New Open Since Previous', value: nNew == null ? '—' : fmt(nNew), color: '#ef4444', sub: P ? 'vs ' + P : 'Requires at least 2 dates'},
+    kpi('Resolution Rate (Latest)', fmt(rate) + '%', P ? +(rate - prate).toFixed(1) : null, '#22c55e', false, ' pt'),
+    {label: 'New Since Previous', value: nNew == null ? '—' : fmt(nNew), color: '#ef4444', sub: P ? 'vs ' + P : 'Requires at least 2 dates'},
     {label: 'Removed Since Previous', value: nGone == null ? '—' : fmt(nGone), color: '#14b8a6', sub: P ? 'vs ' + P : 'Requires at least 2 dates'},
     {label: 'Detection Date / File', value: ds.length + ' / ' + uniq(R.map(r => r.file)).length, color: '#8b5cf6', sub: ds.length ? ds[0] + ' → ' + L : ''},
     {label: 'Clash Tests', value: fmt(uniq(R.map(r => r.test)).length), color: '#0ea5e9', sub: 'Discipline Pair ' + uniq(R.map(r => r.pair)).length},
@@ -322,8 +354,8 @@ function updateKpis() {
 /* ================= 1. Overview ================= */
 function pageOverview() {
   const R = S.cur, SR = snapRecords(R);
-  if (!SR.length) { ['ovStatus','ovSeverity','ovTests','ovTrend','ovPair','ovZone'].forEach(id => empty(id)); empty('ovGauge', 'N/A - No valid clash results'); return; }
-  const st = countBy(SR, r => r.open ? 'Open' : 'Closed'), sts = ['Open','Closed'];
+  if (!SR.length) { ['ovStatus','ovGauge','ovSeverity','ovTests','ovTrend','ovPair','ovZone'].forEach(id => empty(id)); return; }
+  const st = countBy(SR, 'status'), sts = orderStatus([...st.keys()]);
   draw('ovStatus', {
     title: {text: fmt(SR.length), subtext: 'ClashRecords', left: 'center', top: '38%', textStyle: {fontSize: 22, fontWeight: 700}, subtextStyle: {fontSize: 11}},
     tooltip: {trigger: 'item', formatter: p => `${p.name}<br><b>${fmt(p.value)}</b> (${p.percent}%)`},
@@ -331,16 +363,16 @@ function pageOverview() {
     series: [{type: 'pie', radius: ['48%', '72%'], center: ['50%', '45%'], avoidLabelOverlap: true, itemStyle: {borderColor: '#fff', borderWidth: 2, borderRadius: 5},
       label: {formatter: '{b}\n{d}%', fontSize: 11}, emphasis: {scaleSize: 10, label: {fontWeight: 'bold'}},
       data: sts.map(s => ({name: s, value: st.get(s), itemStyle: {color: statusColor(s)}, selected: S.F.status.has(s)})), selectedMode: 'multiple'}]
-  }, {click: p => { if (p.name === 'Open' || p.name === 'Closed') { S.F.status.clear(); S.F.state = p.name.toLowerCase(); syncFilters(); update(); } }});
+  }, {click: p => crossFilter('status', p.name, ctrl(p))});
 
-  const closed = SR.filter(r => r.closed).length, rate = SR.length ? pct(closed, SR.length) : null;
+  const closed = SR.filter(r => r.closed).length, rate = pct(closed, SR.length);
   draw('ovGauge', {series: [{type: 'gauge', startAngle: 210, endAngle: -30, min: 0, max: 100, radius: '88%', center: ['50%', '58%'],
     progress: {show: true, width: 16, roundCap: true, itemStyle: {color: {type: 'linear', x: 0, y: 0, x2: 1, y2: 0, colorStops: [{offset: 0, color: '#f59e0b'}, {offset: 1, color: '#22c55e'}]}}},
     axisLine: {lineStyle: {width: 16, color: [[1, '#e2e8f0']]}, roundCap: true}, pointer: {show: false}, axisTick: {show: false}, splitLine: {show: false},
     axisLabel: {distance: -42, color: '#94a3b8', fontSize: 10}, anchor: {show: false},
     title: {offsetCenter: [0, '32%'], fontSize: 12, color: '#64748b'},
     detail: {valueAnimation: true, offsetCenter: [0, '0%'], fontSize: 30, fontWeight: 700, formatter: v => v.toFixed(1) + '%', color: '#0f172a'},
-    data: [{value: rate == null ? 0 : +rate.toFixed(1), name: SR.length ? `Closed ${fmt(closed)} / ${fmt(SR.length)}` : 'N/A'}], detail: {valueAnimation:true,formatter: () => rate == null ? 'N/A' : rate.toFixed(1) + '%'}}]});
+    data: [{value: +rate.toFixed(1), name: `Closed ${fmt(closed)} / ${fmt(SR.length)}`}]}]});
 
   const sv = countBy(SR, 'severity'), svCats = SEV_ORDER.filter(k => sv.has(k));
   const svCol = ['#22c55e','#84cc16','#f59e0b','#f97316','#ef4444','#94a3b8'];
@@ -351,7 +383,7 @@ function pageOverview() {
       data: svCats.map(k => ({value: sv.get(k), itemStyle: {color: svCol[SEV_ORDER.indexOf(k)]}}))}]});
 
   const tt = sortedEntries(countBy(SR, 'test')), tests = tt.map(e => e[0]);
-  const byTS = countBy(SR, r => r.test + '\u0001' + (r.open ? 'Open' : 'Closed'));
+  const byTS = countBy(SR, r => r.test + '\u0001' + r.status);
   draw('ovTests', {tooltip: {trigger: 'axis', axisPointer: {type: 'shadow'}}, legend: legend(), grid: grid({right: 30}),
     dataZoom: tests.length > 16 ? [{type: 'slider', yAxisIndex: 0, right: 2, width: 12, startValue: 0, endValue: 15, showDetail: false}, {type: 'inside', yAxisIndex: 0}] : [],
     xAxis: {type: 'value', splitLine: {lineStyle: {type: 'dashed'}}}, yAxis: {type: 'category', inverse: true, data: tests, axisLabel: axisLabel(150)},
@@ -359,7 +391,7 @@ function pageOverview() {
       emphasis: {focus: 'series'}, blur: {itemStyle: {opacity: .2}}, data: tests.map(t => byTS.get(t + '\u0001' + s) || 0)}))
   }, {click: p => crossFilter('test', p.name, ctrl(p))});
 
-  const ds = datesOf(R), tot = countBy(R, 'date'), op = countBy(R.filter(r => r.open), 'date');
+  const ds = datesOf(R), tot = countBy(R, 'date'), op = countBy(R.filter(r => !r.closed), 'date');
   const snapD = S.snapshot === 'latest' ? ds[ds.length - 1] : S.snapshot;
   draw('ovTrend', {tooltip: {trigger: 'axis'}, legend: legend(), grid: grid({top: 34}),
     xAxis: {type: 'category', data: ds, boundaryGap: false, axisLabel: {fontSize: 10}}, yAxis: {type: 'value', splitLine: {lineStyle: {type: 'dashed'}}},
@@ -393,9 +425,9 @@ function pageOverview() {
 
 /* ================= 2. Trend ================= */
 function pageTrend() {
-  const R = S.cur, ds = datesOf(filteredRaw());
+  const R = S.cur, ds = datesOf(R);
   if (!ds.length) { ['trTotal','trStatus','trDelta','trTests','trRiver'].forEach(id => empty(id)); table('trTable', ['Date'], []); return; }
-  const tot = countBy(R, 'date'), op = countBy(R.filter(r => r.open), 'date'), cl = countBy(R.filter(r => r.closed), 'date');
+  const tot = countBy(R, 'date'), op = countBy(R.filter(r => !r.closed), 'date'), cl = countBy(R.filter(r => r.closed), 'date');
   const zoom = ds.length > 10 ? [{type: 'slider', bottom: 4, height: 16}, {type: 'inside'}] : [{type: 'inside'}];
   draw('trTotal', {tooltip: {trigger: 'axis', axisPointer: {type: 'cross'}}, legend: legend(), grid: grid({right: 56, bottom: ds.length > 10 ? 30 : 12}),
     toolbox: toolbox({magicType: {type: ['line', 'bar'], title: {line: 'Line', bar: 'Bar'}}, dataZoom: {title: {zoom: 'ZoneZoom', back: 'Reset Zoom'}}}),
@@ -436,9 +468,9 @@ function pageTrend() {
       data: topTests.flatMap(t => rds.map(d => [d, byTD.get(t + '\u0001' + d) || 0, t]))}]});
 
   const rows = ds.map((d, i) => {
-    const DR = R.filter(r => r.date === d), o = DR.filter(r => r.open).length, prev = i ? (tot.get(ds[i - 1]) || 0) : null;
+    const DR = R.filter(r => r.date === d), o = DR.filter(r => !r.closed).length, prev = i ? (tot.get(ds[i - 1]) || 0) : null;
     const kNow = keySet(R, d), kPrev = i ? keySet(R, ds[i - 1]) : null;
-    return [d, uniq(DR.map(r => r.file)).join(', '), DR.length, kNow.size, o, DR.filter(r => r.closed).length, DR.length ? fmt(pct(DR.filter(r => r.closed).length, DR.length)) + '%' : 'N/A',
+    return [d, uniq(DR.map(r => r.file)).join(', '), DR.length, kNow.size, o, DR.length - o, fmt(pct(DR.length - o, DR.length)) + '%',
       prev == null ? '—' : {delta: DR.length - prev}, prev ? {delta: +pct(DR.length - prev, prev).toFixed(1), suffix: '%'} : '—',
       kPrev ? [...kNow].filter(k => !kPrev.has(k)).length : '—', kPrev ? [...kPrev].filter(k => !kNow.has(k)).length : '—'];
   });
@@ -457,7 +489,7 @@ function pageCompare() {
   let tests = S.cmp.tests.size ? allTests.filter(t => S.cmp.tests.has(t)) : allTests;
   const metric = $('cmpMetric').value, mode = S.cmp.mode, axis = $('cmpAxis').value, labels = $('cmpLabels').checked;
   const R = B.filter(r => dates.includes(r.date) && tests.includes(r.test));
-  const cnt = countBy(R, r => r.test + '\u0001' + r.date), opn = countBy(R.filter(r => r.open), r => r.test + '\u0001' + r.date), dayTot = countBy(R, 'date');
+  const cnt = countBy(R, r => r.test + '\u0001' + r.date), opn = countBy(R.filter(r => !r.closed), r => r.test + '\u0001' + r.date), dayTot = countBy(R, 'date');
   const val = (t, d) => metric === 'open' ? (opn.get(t + '\u0001' + d) || 0) : metric === 'share' ? +pct(cnt.get(t + '\u0001' + d) || 0, dayTot.get(d) || 0).toFixed(1) : (cnt.get(t + '\u0001' + d) || 0);
   const first = dates[0], last = dates[dates.length - 1];
   const sortBy = $('cmpSort').value;
@@ -622,7 +654,7 @@ function pageMatrix() {
       links: [...edges].map(([k, v]) => { const [s, t] = k.split('\u0001'); return {source: s, target: t, value: v, lineStyle: {width: 1 + 11 * v / mxE}}; }),
       lineStyle: {color: 'source', curveness: .3, opacity: .55}}]});
 
-  const pairs = [...countBy(SR, 'pair')].map(([p, n]) => { const o = SR.filter(r => r.pair === p && r.open).length; return {p, n, o, rate: +pct(o, n).toFixed(1)}; });
+  const pairs = [...countBy(SR, 'pair')].map(([p, n]) => { const o = SR.filter(r => r.pair === p && !r.closed).length; return {p, n, o, rate: +pct(o, n).toFixed(1)}; });
   const avgN = sum(pairs.map(x => x.n)) / pairs.length, avgR = pct(sum(pairs.map(x => x.o)), sum(pairs.map(x => x.n)));
   const mxO = Math.max(1, ...pairs.map(x => x.o)), top8 = new Set([...pairs].sort((a, b) => b.o - a.o).slice(0, 8).map(x => x.p));
   draw('mxQuad', {tooltip: {formatter: p => `${p.data.name}<br>Clash <b>${fmt(p.data.value[0])}</b> · OpenRate <b>${p.data.value[1]}%</b><br>Open ${fmt(p.data.value[2])}`},
@@ -647,7 +679,7 @@ function pageMatrix() {
 }
 
 /* ================= 6. Hierarchy ================= */
-const HDIMS = ['pair', 'd1', 'd2', 'test', 'status', 'zone', 'group', 'severity', 'date', 'file'];
+const HDIMS = ['levelZ','pair', 'd1', 'd2', 'test', 'status', 'zone', 'group', 'severity', 'date', 'file'];
 function buildTree(R, levels, top, valFn) {
   if (!levels.length) return [];
   const [lv, ...rest] = levels, groups = new Map();
@@ -664,7 +696,7 @@ function buildTree(R, levels, top, valFn) {
 function pageHier() {
   const SR = snapRecords(S.cur);
   const levels = ['hL1', 'hL2', 'hL3'].map(id => $(id).value).filter(Boolean).filter((v, i, a) => a.indexOf(v) === i);
-  const top = +$('hTop').value, valFn = $('hMetric').value === 'open' ? (r => r.open ? 1 : 0) : (() => 1);
+  const top = +$('hTop').value, valFn = $('hMetric').value === 'open' ? (r => r.closed ? 0 : 1) : (() => 1);
   const tree = buildTree(SR, levels, top, valFn);
   if (!tree.length) { ['hSun', 'hTree', 'hSankey', 'hTreeDiag'].forEach(id => empty(id)); return; }
   const path = p => (p.treePathInfo || []).slice(1).map(x => x.name).join(' › ');
@@ -750,7 +782,7 @@ function pageSpatial() {
 let builderPivot = {heads: [], rows: []};
 function metricFn(m) {
   const mm = r => r.dist == null ? null : Math.abs(r.dist) * (Math.abs(r.dist) < 5 ? 1000 : 1);
-  return {count: rs => rs.length, unique: rs => new Set(rs.map(r => r.key)).size, open: rs => rs.filter(r => r.open).length,
+  return {count: rs => rs.length, unique: rs => new Set(rs.map(r => r.key)).size, open: rs => rs.filter(r => !r.closed).length,
     closed: rs => rs.filter(r => r.closed).length, rate: rs => rs.length ? +pct(rs.filter(r => r.closed).length, rs.length).toFixed(1) : 0,
     dist: rs => { const v = rs.map(mm).filter(x => x != null); return v.length ? +(sum(v) / v.length).toFixed(1) : 0; }}[m];
 }
@@ -874,9 +906,9 @@ function pageDetails() {
 function pageDefs() {
   table('defTable', ['Metric / Concept', 'Definition and Notes'], [
     ['Detection Date', 'Parsed from the filename (YYYYMMDD, e.g. 20250102.xml). Invalid or missing dates appear as Undated.'],
-    ['Clash Record Count', 'Counts valid clash results only: New, Active or Resolved. Reviewed, Approved and all other statuses are excluded. Dates are not deduplicated.'],
+    ['Clash Record Count', 'Number of clash result rows in selected reports. The same clash may appear in multiple dates; accumulated counts are not deduplicated.'],
     ['Snapshot Scope', 'Overview, Discipline Matrix, Hierarchy Analysis, Spatial AnalysisDefault to the latest detection date; select any date or all dates in the snapshot selector. Trend and comparison views are date-specific.'],
-    ['Open / Closed', 'Open = New + Active. Closed = Resolved only. Reviewed, Approved, Old, Ok and Unknown are excluded. Resolution Rate = Resolved / (New + Active + Resolved). If denominator is zero, show N/A.'],
+    ['Open / Closed', 'Resolved and Approved (including Closed) are considered closed; New, Active and Reviewed are open.'],
     ['New / Removed', 'Matches Clash IDs (GUIDs) between dates; falls back to Test + Clash Name when no ID exists. Regenerated GUIDs can inflate new/removed counts.'],
     ['Discipline Clash 1 / Clash 2', 'Uses explicit discipline fields where available; otherwise infers disciplines from the Test name (e.g. ARC VS STR).'],
     ['Zone / Level', 'Uses Zone / Level where available; XML reports derive level from Grid Location.'],
@@ -916,7 +948,7 @@ function showPage(p) {
 function syncFilters() {
   for (const d of FILTER_DIMS) {
     const c = countBy(filtered([d]), d);
-    const vals = uniq(S.records.filter(r => r.valid).map(r => r[d]));
+    const vals = uniq(S.records.map(r => r[d]));
     vals.sort((a, b) => d === 'status' ? STATUS_ORDER.indexOf(a) - STATUS_ORDER.indexOf(b) : String(a).localeCompare(String(b), undefined, {numeric: true}));
     MS[d].setOptions(vals.map(v => ({v, c: c.get(v) || 0})));
   }
@@ -936,7 +968,7 @@ function renderChips() {
   host.replaceChildren(frag);
 }
 function syncSnapshot() {
-  const ds = datesOf(filteredRaw()), sel = $('snapshot');
+  const ds = datesOf(S.cur), sel = $('snapshot');
   if (S.snapshot !== 'latest' && S.snapshot !== 'all' && !ds.includes(S.snapshot)) S.snapshot = 'latest';
   sel.replaceChildren(new Option(`Latest Detection (${ds[ds.length - 1] || '—'})`, 'latest'), ...[...ds].reverse().map(d => new Option(d, d)), new Option('All Selected Dates (Cumulative)', 'all'));
   sel.value = S.snapshot;
@@ -956,12 +988,12 @@ async function refresh(silent = false) {
     const sig = JSON.stringify((js.reports || []).map(r => [r.file, r.modified, r.count]));
     if (silent && sig === S.sig) return;
     const isNew = S.sig && sig !== S.sig; S.sig = sig;
-    S.reports = js.reports || []; S.records = normalize(S.reports);
+    S.reports = js.reports || []; S.records = normalize(S.reports); await fetchLevels();
     S.reports.forEach(r => { delete r.rows; });
     const errs = (js.errors || []).map(e => `⚠ ${e.file}: ${e.error}`);
     const und = S.reports.filter(r => r.date === 'Undated').map(r => `⚠ ${r.file}: Filename does not contain a YYYYMMDD date`);
     $('msg').textContent = [...errs, ...und].join('\n');
-    $('dataInfo').textContent = `${S.reports.length} reports · ${fmt(S.records.filter(r => r.valid).length)} valid clash results · ${datesOf(S.records).length} detection dates · Updated at ${new Date().toLocaleTimeString()}`;
+    $('dataInfo').textContent = `${S.reports.length} reports · ${fmt(S.records.length)} records · ${datesOf(S.records).length} detection dates · Updated at ${new Date().toLocaleTimeString()}`;
     if (!S.reports.length) $('msg').textContent = 'clash_data Filefolder has noReport.Upload or use FTP to add a file named YYYYMMDD named CSV / XLSX / XML File.';
     syncFilters(); update();
     if (isNew) toast('New data detected, Updated');
@@ -1046,6 +1078,9 @@ window.addEventListener('afterprint', finishPrint);
 
 /* ---------- init ---------- */
 function initControls() {
+  $('addLevel').addEventListener('click',()=>addLevelRow());
+  $('clearLevels').addEventListener('click',()=>{$('levelRows').replaceChildren();$('levelMessage').textContent='Click Save to confirm clearing all levels.'});
+  $('saveLevels').addEventListener('click',()=>saveLevels().catch(e=>{$('levelMessage').textContent=e.message}));
   for (const d of FILTER_DIMS) MS[d] = new MultiSelect($('msHost'), DIMS[d], S.F[d], () => { syncFilters(); update(); });
   cmpDatesMS = new MultiSelect($('cmpDatesHost'), 'Comparison Dates (Multi-select)', S.cmp.dates, () => renderPage('compare'));
   cmpTestsMS = new MultiSelect($('cmpTestsHost'), 'Clash Tests (Multi-select)', S.cmp.tests, () => renderPage('compare'));

@@ -108,3 +108,10 @@ body.printing .chart.xtall{height:420px}
 .ms-item{align-items:flex-start;gap:8px;padding:6px}
 .ms-item span{flex:1 1 auto;min-width:0;text-align:left;line-height:1.35;word-break:normal;overflow-wrap:anywhere}
 .ms-item small{flex:0 0 auto;margin-left:6px;padding-top:1px;font-variant-numeric:tabular-nums}
+/* Level elevation editor: isolated styles, existing layout unchanged */
+#levelConfigPanel input{width:100%;min-width:0;padding:8px;border:1px solid #cbd5e1;border-radius:7px;background:#fff;color:#21374e}
+#levelConfigPanel .toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0}
+#levelConfigPanel .toolbar button{border:0;background:#2563eb;color:#fff;padding:9px 12px;border-radius:8px;cursor:pointer}
+#levelConfigPanel .toolbar button.secondary{background:#eaf1fa;color:#2e557d}
+#levelConfigPanel td{white-space:normal}#levelConfigPanel .remove-level{border:1px solid #fca5a5;background:#fff1f2;color:#991b1b;padding:7px 10px;border-radius:7px;cursor:pointer}
+#levelMessage{font-size:12px;color:#35618b}

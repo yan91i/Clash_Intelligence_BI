@@ -13,7 +13,7 @@ from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlparse, unquote
 from xml.etree import ElementTree as ET
-import csv, io, json, re, os, sys, socket, datetime, threading
+import csv, io, json, re, os, sys, socket, datetime, threading, math
 
 try:
     from openpyxl import load_workbook
@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "clash_data"
 DATA.mkdir(exist_ok=True)
 MAX_BYTES = 60 * 1024 * 1024
+LEVEL_CONFIG = ROOT / "level_config.json"
 EXTS = (".csv", ".xlsx", ".xml")
 _cache = {}
 _lock = threading.Lock()
@@ -221,6 +222,12 @@ class Handler(SimpleHTTPRequestHandler):
         if path in ("/", "/index.html"):
             self.path = "/navisworks_clash_bi.html"
             return super().do_GET()
+        if path == "/api/levels":
+            try:
+                levels = json.loads(LEVEL_CONFIG.read_text(encoding="utf-8")) if LEVEL_CONFIG.exists() else []
+                return self.send_json({"levels": levels})
+            except Exception as e:
+                return self.send_json({"error": str(e)}, 500)
         if path == "/api/reports":
             reports, errors = [], []
             for f in sorted(DATA.iterdir()):
@@ -232,11 +239,39 @@ class Handler(SimpleHTTPRequestHandler):
                     errors.append({"file": f.name, "error": str(e)})
             return self.send_json({"reports": reports, "errors": errors,
                                    "server_time": datetime.datetime.now().isoformat(timespec="seconds")})
-        if path.startswith("/clash_data") or path.endswith(".py"):
+        if path.startswith("/clash_data") or path.endswith(".py") or path in ("/level_config.json", "/level_config.tmp"):
             return self.send_error(403, "Forbidden")
         return super().do_GET()
 
     def do_POST(self):
+        if urlparse(self.path).path == "/api/levels":
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if size < 2 or size > 20000:
+                    raise ValueError("Level configuration must be below 20 KB")
+                data = json.loads(self.rfile.read(size).decode("utf-8"))
+                if not isinstance(data, list) or len(data) > 100:
+                    raise ValueError("Provide up to 100 levels")
+                result, names, zvals = [], set(), set()
+                for row in data:
+                    if not isinstance(row, dict): raise ValueError("Invalid level row")
+                    name = row.get("name")
+                    z = row.get("z")
+                    if not isinstance(name, str) or not name.strip() or len(name) > 80:
+                        raise ValueError("Level name must be 1-80 characters")
+                    if isinstance(z, bool) or not isinstance(z, (int, float)) or not math.isfinite(z):
+                        raise ValueError("Z must be a finite number")
+                    if name.strip().casefold() in names or z in zvals:
+                        raise ValueError("Duplicate level name or Z elevation")
+                    names.add(name.strip().casefold()); zvals.add(z)
+                    result.append({"name": name.strip(), "z": z})
+                result.sort(key=lambda x: x["z"])
+                temp = LEVEL_CONFIG.with_suffix(".tmp")
+                temp.write_text(json.dumps(result, indent=2), encoding="utf-8")
+                temp.replace(LEVEL_CONFIG)
+                return self.send_json({"levels": result})
+            except Exception as e:
+                return self.send_json({"error": str(e)}, 400)
         if urlparse(self.path).path != "/api/upload":
             return self.send_error(404)
         try:
