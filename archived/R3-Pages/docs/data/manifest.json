@@ -1,5 +1,5 @@
 {
- "built": "2026-12-14T13:57:40",
+ "built": "2026-12-14T16:58:41",
  "options": {
   "details": true,
   "xyz": true,
@@ -12,6 +12,144 @@
   }
  ],
  "projects": [
+  {
+   "name": "C20W03",
+   "dir": "pc79f702381",
+   "files": [
+    {
+     "name": "20260427.xml",
+     "date": "2026-04-27",
+     "bytes": 400423,
+     "count": 38,
+     "key": "3be0246d35912cf8",
+     "chunks": 1,
+     "published_bytes": 3156
+    },
+    {
+     "name": "20260604.xml",
+     "date": "2026-06-04",
+     "bytes": 394066,
+     "count": 38,
+     "key": "2a783a10661bc276",
+     "chunks": 1,
+     "published_bytes": 3158
+    },
+    {
+     "name": "20260710.xml",
+     "date": "2026-07-10",
+     "bytes": 394066,
+     "count": 38,
+     "key": "559ae23960827160",
+     "chunks": 1,
+     "published_bytes": 3158
+    },
+    {
+     "name": "20260806.xml",
+     "date": "2026-08-06",
+     "bytes": 393450,
+     "count": 38,
+     "key": "94b918ac2ef3aac0",
+     "chunks": 1,
+     "published_bytes": 3157
+    },
+    {
+     "name": "20260904.xml",
+     "date": "2026-09-04",
+     "bytes": 393450,
+     "count": 38,
+     "key": "de6bbfc4d42071e3",
+     "chunks": 1,
+     "published_bytes": 3158
+    },
+    {
+     "name": "20261009.xml",
+     "date": "2026-10-09",
+     "bytes": 390172,
+     "count": 38,
+     "key": "38fb1ddfb99ec087",
+     "chunks": 1,
+     "published_bytes": 3156
+    },
+    {
+     "name": "20261205.xml",
+     "date": "2026-12-05",
+     "bytes": 359812,
+     "count": 38,
+     "key": "775862f5646f804a",
+     "chunks": 1,
+     "published_bytes": 3013
+    }
+   ]
+  },
+  {
+   "name": "C21W18",
+   "dir": "p77b50dd046",
+   "files": [
+    {
+     "name": "20260310.xml",
+     "date": "2026-03-10",
+     "bytes": 8187277,
+     "count": 4869,
+     "key": "88e8b80590047f5c",
+     "chunks": 1,
+     "published_bytes": 286940
+    },
+    {
+     "name": "20260415.xml",
+     "date": "2026-04-15",
+     "bytes": 7456500,
+     "count": 4846,
+     "key": "9edb44e12648ffd5",
+     "chunks": 1,
+     "published_bytes": 284767
+    },
+    {
+     "name": "20260509.xml",
+     "date": "2026-05-09",
+     "bytes": 6399531,
+     "count": 4848,
+     "key": "622b1cfc7e73f639",
+     "chunks": 1,
+     "published_bytes": 282038
+    },
+    {
+     "name": "20260611.xml",
+     "date": "2026-06-11",
+     "bytes": 6389329,
+     "count": 4848,
+     "key": "0bfcc4fa59d5a358",
+     "chunks": 1,
+     "published_bytes": 281993
+    },
+    {
+     "name": "20260715.xml",
+     "date": "2026-07-15",
+     "bytes": 6211628,
+     "count": 5093,
+     "key": "446978e859ebc5ae",
+     "chunks": 2,
+     "published_bytes": 295725
+    },
+    {
+     "name": "20260813.xml",
+     "date": "2026-08-13",
+     "bytes": 6191676,
+     "count": 5114,
+     "key": "c7c7a6ddc448aa35",
+     "chunks": 2,
+     "published_bytes": 296805
+    },
+    {
+     "name": "20260910.xml",
+     "date": "2026-09-10",
+     "bytes": 6088710,
+     "count": 5114,
+     "key": "7c0cc4efcf7f3844",
+     "chunks": 2,
+     "published_bytes": 296686
+    }
+   ]
+  },
   {
    "name": "C21W21",
    "dir": "p3e6f3cf23c",
