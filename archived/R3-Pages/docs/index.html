@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Clash Intelligence · Navisworks Clash BI</title>
+<link rel="stylesheet" href="assets/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <button id="togglePane" class="iconbtn" type="button" title="Toggle Filter Panel" aria-label="Toggle Filter Panel">☰</button>
+    <div>
+      <h1 id="brandTitle">◈ Clash Intelligence</h1>
+      <p id="dataInfo">Navisworks Clash Detection Analytics · Connecting to server...</p>
+    </div>
+  </div>
+  <div class="actions">
+    <label class="autorf" title="Auto-load reports newly placed in the clash_data folder"><input type="checkbox" id="autoRefresh"> Auto-refresh 60s</label>
+    <button id="changeProject" type="button" class="ghost">Change Project</button><button id="chooseReports" type="button" class="ghost">Select Reports</button><button id="refresh" type="button" class="ghost">↻ Refresh Data</button>
+    <button id="shareView" type="button" class="ghost" title="Copy a link containing the current page and filters">⧉ Share View</button>
+    <button id="exportCsv" type="button" class="ghost">⤓ CSV</button>
+    <button id="exportPdf" type="button" class="primary">⤓ Export PDF (All Pages)</button>
+  </div>
+</header>
+
+<div id="projectChooser" class="report-chooser" role="dialog" aria-modal="true" aria-labelledby="projectChooserTitle" hidden><div class="report-dialog"><h2 id="projectChooserTitle">Select Project</h2><p>Choose a first-level folder inside clash_data.</p><div id="projectChooserList" class="project-list"></div><p id="projectChooserStatus" role="status"></p></div></div>
+<div id="reportChooser" class="report-chooser" role="dialog" aria-modal="true" aria-labelledby="reportChooserTitle" hidden>
+ <div class="report-dialog"><h2 id="reportChooserTitle">Select Clash Reports</h2>
+ <p>Choose which reports from the clash_data folder to load. Unselected files will not be parsed or included in any dashboard calculations.</p>
+ <div class="report-actions"><button type="button" id="projectBack">← Back to Projects</button><button type="button" id="reportSelectAll">Select All</button><button type="button" id="reportSelectNone">Clear Selection</button><button type="button" id="reportReloadList">Refresh File List</button></div>
+ <div id="reportChooserList" class="report-list"></div>
+ <p id="reportChooserStatus" role="status"></p>
+ <div class="report-actions"><button type="button" id="reportLoadSelected" class="primary">Load Selected Reports</button></div></div></div>
+<div id="loadingPanel" role="status" aria-live="polite" hidden>
+  <div class="loadingTitle"><strong id="loadingLabel">Loading clash reports...</strong><span id="loadingPercent">0%</span></div>
+  <progress id="loadingProgress" max="100" value="0"></progress>
+  <div id="loadingFile">Preparing report list...</div>
+</div>
+<div class="shell">
+  <aside class="pane" id="pane" aria-label="Filter Panel">
+    <div class="pane-head"><h2>Filters</h2><button id="resetAll" type="button" class="link">Clear All</button></div>
+    <div class="seg" id="stateSeg" role="group" aria-label="Resolution Status">
+      <button type="button" data-v="all" class="on">All</button>
+      <button type="button" data-v="open">Open</button>
+      <button type="button" data-v="closed">Closed</button>
+    </div>
+    <label class="fl" for="q">Keyword</label>
+    <input id="q" type="search" placeholder="Clash Name / GUID / Element / Grid…">
+    <div class="range">
+      <div><label class="fl" for="from">Start Date</label><input id="from" type="date"></div>
+      <div><label class="fl" for="to">End Date</label><input id="to" type="date"></div>
+    </div>
+    <label class="fl" for="groupCountMode">Clash Counting Mode</label>
+<select id="groupCountMode" aria-label="Clash counting mode"><option value="results">Individual Results (1 per clash)</option><option value="groups">Grouped Issues (1 per group)</option></select>
+<p class="hint" id="groupCountInfo">Each clash result counts as one.</p><div id="msHost"></div>
+    <p class="hint">Tip: Click a chart element to cross-filter. Hold <b>Ctrl</b> while clicking to multi-select. Filter counts reflect the other active filters.</p>
+    <div id="msg" class="msg" role="status" aria-live="polite"></div>
+  </aside>
+
+  <main class="main" id="main">
+    <div class="printcover" id="printCover"></div>
+    <nav class="tabs" id="tabs" aria-label="Analysis Pages">
+      <button type="button" data-page="overview" class="on">Overview</button>
+      <button type="button" data-page="trend">Trends</button>
+      <button type="button" data-page="compare">Test Comparison</button>
+      <button type="button" data-page="change">Change Tracking</button>
+      <button type="button" data-page="matrix">Discipline Matrix</button>
+      <button type="button" data-page="hier">Hierarchy Analysis</button>
+      <button type="button" data-page="spatial">Spatial Analysis</button>
+      <button type="button" data-page="builder">Chart Builder</button>
+      <button type="button" data-page="details">Details</button>
+      <button type="button" data-page="defs">Definitions</button>
+    </nav>
+    <div class="ctxbar">
+      <div id="chips" class="chips"></div>
+      <div class="snap" title="Snapshot pages use a single-date scope to avoid double-counting across dates">
+        <label for="snapshot">Snapshot Scope</label><select id="snapshot"></select>
+      </div>
+    </div>
+    <div class="kpis" id="kpis"></div>
+
+    <!-- 1 Overview -->
+    <section class="page" id="p-overview" data-title="Overview Overview">
+      <div class="grid g3">
+        <div class="card"><div class="ct">Status Distribution <small>Click to filter</small></div><div class="chart" id="ovStatus"></div></div>
+        <div class="card"><div class="ct">Resolution Rate</div><div class="chart" id="ovGauge"></div></div>
+        <div class="card"><div class="ct">Clash Severity <small>By |Distance|</small></div><div class="chart" id="ovSeverity"></div></div>
+        <div class="card span2"><div class="ct">Clash Test Ranking (Stacked by Status) <small>Click to filter by Test</small></div><div class="chart tall" id="ovTests"></div></div>
+        <div class="card"><div class="ct">Detection History <small>Click to change snapshot</small></div><div class="chart tall" id="ovTrend"></div></div>
+        <div class="card span2"><div class="ct">Discipline Pair Treemap <small>Clash 1 → Clash 2, drill-down enabled</small></div><div class="chart tall" id="ovPair"></div></div>
+        <div class="card"><div class="ct">Level <small>Click to filter</small><label class="inl" for="overviewLevelSource" style="margin-left:auto;display:inline-flex;gap:6px">Source <select id="overviewLevelSource" style="width:auto"><option value="grid">Grid Location</option><option value="z">Custom Level (Z)</option></select></label></div><div class="chart tall" id="ovZone"></div></div>
+      </div>
+    </section>
+
+    <!-- 2 Trend -->
+    <section class="page" id="p-trend" data-title="Trends Trend">
+      <div class="grid g2">
+        <div class="card span2"><div class="ct">Clash Count Over Time <small>Bars: Total · Lines: Open/Closed · Zoomable</small></div><div class="chart tall" id="trTotal"></div></div>
+        <div class="card"><div class="ct">Status Composition Over Time <small>Toolbox: Stacked/Grouped, Line/Bar</small></div><div class="chart" id="trStatus"></div></div>
+        <div class="card"><div class="ct">Net Change Since Previous Detection</div><div class="chart" id="trDelta"></div></div>
+        <div class="card"><div class="ct">Clash Test Trends <small>Hover to focus; click legend to toggle</small></div><div class="chart tall" id="trTests"></div></div>
+        <div class="card"><div class="ct">ThemeRiver Chart <small>Changing distribution across Tests</small></div><div class="chart tall" id="trRiver"></div></div>
+        <div class="card span2"><div class="ct">Detection Date Summary</div><div class="tablewrap" id="trTable"></div></div>
+      </div>
+    </section>
+
+    <!-- 3 Compare -->
+    <section class="page" id="p-compare" data-title="Test Comparison Comparison">
+      <div class="card">
+        <div class="ct">Clash Test × Detection Date Comparison <small>Independent multi-select Date/Test filters; other global filters still apply</small></div>
+        <div class="toolbar">
+          <div id="cmpDatesHost"></div><div id="cmpTestsHost"></div>
+          <div class="seg" id="cmpMode" role="group" aria-label="Chart TypeType">
+            <button type="button" data-v="line" class="on">Line</button><button type="button" data-v="bar">Grouped Bars</button>
+            <button type="button" data-v="stack">Stacked Bars</button><button type="button" data-v="radar">Radar</button>
+            <button type="button" data-v="heat">Heatmap</button><button type="button" data-v="slope">First vs Last</button>
+          </div>
+          <label class="inl">X Axis <select id="cmpAxis"><option value="test">Clash Test</option><option value="date">Detection Date</option></select></label>
+          <label class="inl">Value <select id="cmpMetric"><option value="count">Clash Count</option><option value="open">Open Count</option><option value="share">Share of Date (%)</option></select></label>
+          <label class="inl">Sort <select id="cmpSort"><option value="name">By Name</option><option value="latest">By Latest Value</option><option value="delta">By Change</option></select></label>
+          <label class="inl"><input type="checkbox" id="cmpLabels"> Value Labels</label>
+        </div>
+        <div class="chart xtall" id="cmpChart"></div>
+      </div>
+      <div class="card"><div class="ct">Comparison Data Table <small>Δ = Last Date − First Date</small></div><div class="tablewrap" id="cmpTable"></div></div>
+    </section>
+
+    <!-- 4 Change tracking -->
+    <section class="page" id="p-change" data-title="Change Tracking Change Tracking">
+      <div class="card">
+        <div class="toolbar">
+          <label class="inl">Baseline Date <select id="chgBase"></select></label>
+          <span class="arrow">→</span>
+          <label class="inl">Comparison Date <select id="chgTarget"></select></label>
+          <span class="hint">Matches Clash IDs (GUIDs); falls back to Test + Clash Name if missing.</span>
+        </div>
+        <div class="kpis inner" id="chgKpis"></div>
+      </div>
+      <div class="grid g2">
+        <div class="card span2"><div class="ct">Status Transition Sankey <small>Baseline → Comparison (including New/Removed)</small></div><div class="chart xtall" id="chgSankey"></div></div>
+        <div class="card"><div class="ct">Change Waterfall</div><div class="chart" id="chgWaterfall"></div></div>
+        <div class="card"><div class="ct">Status Transition Matrix</div><div class="chart" id="chgMatrix"></div></div>
+        <div class="card span2"><div class="ct">New vs Removed by Test <small>Right: New (red) · Left: Removed (green)</small></div><div class="chart tall" id="chgTests"></div></div>
+        <div class="card span2"><div class="ct">Test-Level Change Summary</div><div class="tablewrap" id="chgTable"></div></div>
+      </div>
+    </section>
+
+    <!-- 5 Matrix -->
+    <section class="page" id="p-matrix" data-title="Discipline Matrix Discipline Matrix">
+      <div class="grid g2">
+        <div class="card span2"><div class="ct">Clash Matrix <small>Click a cell to filter the discipline pair</small></div><div class="chart xtall" id="mxHeat"></div></div>
+        <div class="card"><div class="ct">Discipline Relationship Network <small>Nodes: Disciplines · Link width: Clash Count · Hover to focus connections</small></div><div class="chart xtall" id="mxGraph"></div></div>
+        <div class="card"><div class="ct">Risk Quadrant Bubble Chart <small>X: Clash Count · Y: Open Rate · Bubble Size: Open Count</small></div><div class="chart xtall" id="mxQuad"></div></div>
+        <div class="card span2"><div class="ct">Discipline Pair × Status</div><div class="chart tall" id="mxPairStatus"></div></div>
+      </div>
+    </section>
+
+    <!-- 6 Hierarchy -->
+    <section class="page" id="p-hier" data-title="Hierarchy Analysis Hierarchy">
+      <div class="card">
+        <div class="toolbar">
+          <label class="inl">Level 1 <select id="hL1"></select></label>
+          <label class="inl">Level 2 <select id="hL2"></select></label>
+          <label class="inl">Level 3 <select id="hL3"></select></label>
+          <label class="inl">Metric <select id="hMetric"><option value="count">Clash Count</option><option value="open">Open Count</option></select></label>
+          <label class="inl">Top per Level <select id="hTop"><option>8</option><option selected>12</option><option>20</option><option>50</option></select></label>
+          <span class="hint">Click a segment/tile to drill down; click the centre or breadcrumb to go back.</span>
+        </div>
+      </div>
+      <div class="grid g2">
+        <div class="card"><div class="ct">Sunburst</div><div class="chart xtall" id="hSun"></div></div>
+        <div class="card"><div class="ct">Treemap</div><div class="chart xtall" id="hTree"></div></div>
+      </div>
+    </section>
+
+    <!-- 7 Spatial -->
+    <section class="page" id="p-spatial" data-title="Spatial Analysis Spatial">
+      <div class="grid g2">
+        <div class="card span2"><div class="ct">3D Clash Point Cloud (X / Y / Z) <small>Drag to orbit · Scroll to zoom · Click points to inspect clash results</small></div><div class="chart xtall" id="spXY"></div></div>
+        <div class="card"><div class="ct">3D Clash Hotspots (X / Y / Z)</div><div class="chart tall" id="spHeat"></div></div>
+        <div class="card"><div class="ct">3D Elevation Distribution (X / Y / Z)</div><div class="chart tall" id="spXZ"></div></div>
+        <div class="card span2"><div class="ct">Selected Clash Details <small id="spSelInfo">Click any 3D point to inspect the corresponding clash result</small></div><div class="tablewrap" id="spTable"></div></div>
+      </div>
+    </section>
+
+    <!-- 8 Builder -->
+    <section class="page" id="p-builder" data-title="Chart Builder Chart Builder">
+      <div class="card">
+        <div class="toolbar">
+          <label class="inl">Dimension (X) <select id="bX"></select></label>
+          <label class="inl">Series / Color <select id="bS"></select></label>
+          <label class="inl">Metric <select id="bM">
+            <option value="count">Record Count</option><option value="unique">Unique Clash Count</option>
+            <option value="open">Open Count</option><option value="closed">Closed Count</option><option value="rate">Resolution Rate (%)</option>
+            <option value="dist">Average Depth (mm)</option></select></label>
+          <label class="inl">Chart Type <select id="bT">
+            <option value="bar">Bar Chart</option><option value="stack">Stacked Bar Chart</option><option value="pct">100% Stacked Bar</option>
+            <option value="hbar">Horizontal Bar</option><option value="line">Line Chart</option><option value="area">Area Chart</option>
+            <option value="stackarea">Stacked Area Chart</option><option value="pie">Pie Chart</option><option value="donut">Donut Chart</option>
+            <option value="rose">Nightingale Rose</option><option value="funnel">Funnel Chart</option><option value="treemap">Treemap</option>
+            <option value="sunburst">Sunburst</option><option value="heatmap">Heatmap</option><option value="radar">Radar Chart</option>
+            <option value="polar">Polar Bar</option><option value="pareto">Pareto Chart</option><option value="pictorial">Pictorial Bar</option></select></label>
+          <label class="inl">Top <select id="bTop"><option>10</option><option selected>20</option><option>50</option><option value="9999">All</option></select></label>
+          <label class="inl">Sort <select id="bSort"><option value="desc">Value Descending</option><option value="asc">Value Ascending</option><option value="name">Name</option></select></label>
+          <label class="inl">Scope <select id="bScope"><option value="all">All Selected Dates</option><option value="snap">Current Snapshot</option></select></label>
+          <label class="inl"><input type="checkbox" id="bLabels"> Labels</label>
+          <button type="button" id="bExport" class="ghost small">Export Pivot CSV</button>
+        </div>
+        <div class="chart xtall" id="bChart"></div>
+      </div>
+      <div class="card"><div class="ct">Pivot Table</div><div class="tablewrap" id="bTable"></div></div>
+    </section>
+
+    <!-- 9 Details -->
+    <section class="page" id="p-details" data-title="Clash Details">
+      <div class="card">
+        <div class="toolbar">
+          <span id="dtInfo" class="hint"></span>
+          <label class="inl">Rows per Page <select id="dtSize"><option>25</option><option selected>50</option><option>100</option><option>200</option></select></label>
+          <span class="pager"><button type="button" id="dtPrev" class="ghost small">‹ Previous</button><span id="dtPage"></span><label class="page-jump-label" for="dtJump">Page</label><input type="number" id="dtJump" min="1" step="1" value="1" aria-label="Go to page"><button type="button" id="dtGo" class="ghost small">Go</button><button type="button" id="dtNext" class="ghost small">Next ›</button></span>
+        </div>
+        <div class="tablewrap tallt" id="dtTable"></div>
+      </div>
+    </section>
+
+    <!-- 10 Definitions -->
+    <section class="page" id="p-defs" data-title="Definitions & Data Quality">
+      <div class="grid g2"><div class="card span2" id="levelConfigPanel"><div class="ct">Level Elevations (Z-Axis Mapping)</div>
+<p class="pagehint">Define the lower Z elevation for each level, using the same coordinate units and datum as the clash results. Each level covers [its Z, next level Z). The highest level has no upper limit; values below the lowest level or missing Z are Unassigned.</p>
+<div class="toolbar"><button type="button" id="addLevel" class="secondary">+ Add Level</button><button type="button" id="saveLevels">Save Levels</button><button type="button" id="resetLevels" class="secondary">Use Published Levels</button><button type="button" id="clearLevels" class="secondary">Clear All Levels</button><span id="levelMessage" role="status" aria-live="polite"></span></div>
+<div class="tablewrap"><table><thead><tr><th>Level Name</th><th>Minimum Z (inclusive)</th><th>Actions</th></tr></thead><tbody id="levelRows"></tbody></table></div>
+<p class="pagehint" id="levelCoverage">No level definitions saved.</p></div>
+
+        <div class="card span2"><div class="ct">Metric Definitions</div><div class="tablewrap" id="defTable"></div></div>
+        <div class="card span2"><div class="ct">Data Files and Field Recognition <small>✓ Detected · — Missing (charts show Unknown or unavailable)</small></div><div class="tablewrap" id="dqTable"></div></div>
+      </div>
+    </section>
+  </main>
+</div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="vendor/echarts.min.js"></script>
+<script src="vendor/plotly.min.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>

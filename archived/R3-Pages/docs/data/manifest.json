@@ -1,0 +1,58 @@
+{
+ "built": "2026-12-14T13:57:40",
+ "options": {
+  "details": true,
+  "xyz": true,
+  "chunk": 5000
+ },
+ "levels": [
+  {
+   "name": "Level 1",
+   "z": 7.85
+  }
+ ],
+ "projects": [
+  {
+   "name": "C21W21",
+   "dir": "p3e6f3cf23c",
+   "files": [
+    {
+     "name": "20250115.xml",
+     "date": "2025-01-15",
+     "bytes": 74572729,
+     "count": 91341,
+     "key": "4fcee42d1928e067",
+     "chunks": 19,
+     "published_bytes": 5135487
+    },
+    {
+     "name": "20250128.xml",
+     "date": "2025-01-28",
+     "bytes": 74239962,
+     "count": 95007,
+     "key": "cb0151b8f8ead434",
+     "chunks": 20,
+     "published_bytes": 5333550
+    },
+    {
+     "name": "20250224.xml",
+     "date": "2025-02-24",
+     "bytes": 72608220,
+     "count": 94921,
+     "key": "7ea160ba68fb7e02",
+     "chunks": 19,
+     "published_bytes": 5331596
+    },
+    {
+     "name": "20250328.xml",
+     "date": "2025-03-28",
+     "bytes": 61126568,
+     "count": 2083,
+     "key": "3aad3cb7c9fd944f",
+     "chunks": 1,
+     "published_bytes": 128931
+    }
+   ]
+  }
+ ]
+}
