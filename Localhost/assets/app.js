@@ -14,8 +14,8 @@ const STATUS_ORDER = ['New','Active','Reviewed','Approved','Resolved','Unknown']
 const STATUS_COLOR = {New:'#ef4444',Active:'#f59e0b',Reviewed:'#3b82f6',Approved:'#8b5cf6',Resolved:'#22c55e',Unknown:'#94a3b8'};
 const statusColor = s => STATUS_COLOR[s] || PALETTE[(s.length * 7) % PALETTE.length];
 const DIMS = {date:'Detection Date', file:'Report File', test:'Clash Test', status:'Status', d1:'Clash 1 Discipline', d2:'Clash 2 Discipline',
-  pair:'Discipline Pair', zone:'Zone / Level', levelZ:'Level (Z)', group:'Clash Group', severity:'Clash Depth'};
-const FILTER_DIMS = ['date','file','test','status','d1','d2','zone','levelZ','group'];
+  pair:'Discipline Pair', gridLevel:'Grid Location Level', zone:'Zone / Level', levelZ:'Level (Z)', group:'Clash Group', severity:'Clash Depth'};
+const FILTER_DIMS = ['date','file','test','status','d1','d2','zone','gridLevel','levelZ','group'];
 
 /* ---------- field recognition ---------- */
 const nk = s => String(s).toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
@@ -27,6 +27,7 @@ const ALIAS = {
   d1: ['clash1discipline','discipline1','item1discipline','clash1','Discipline1'],
   d2: ['clash2discipline','discipline2','item2discipline','clash2','Discipline2'],
   zone: ['zone','zone2','zone4','zonemax2','area','level','floor','storey','gridlevel','Zone','Level'],
+  groupGuid: ['groupguid','clashgroupguid'], ungroupGuid: ['ungroupguid','ungroupedguid'],
   group: ['groupname','clashgroup','group','parentgroup','\u5206\u7ec4'],
   grid: ['gridlocation','grid','gridintersection','\u8f74\u7f51'],
   item1: ['item1','item1name','itemname1','ungroupobject1','object1'],
@@ -46,10 +47,18 @@ const STATUS_MAP = {new:'New',active:'Active',reviewed:'Reviewed',approved:'Appr
 function normStatus(s) { s = esc(s).trim(); if (!s) return 'Unknown'; return STATUS_MAP[s.toLowerCase()] || s.charAt(0).toUpperCase() + s.slice(1); }
 const isClosed = s => s === 'Resolved' || s === 'Approved' || /closed|resolved|approved|\u5173\u95ed|\u89e3\u51b3|\u6838\u51c6/i.test(s);
 function splitTest(t) {
-  const m = /(.+?)\s+(?:vs\.?|v\.s\.?|against|\u5bf9)\s+(.+)/i.exec(t || '');
-  if (!m) return ['Unknown', 'Unknown'];
-  const L = m[1].trim().split(/[\s_\-]+/).filter(Boolean), R = m[2].trim().split(/[\s_\-]+/).filter(Boolean);
-  return [L[L.length - 1] || 'Unknown', R[0] || 'Unknown'];
+  // Exact " vs " delimiter (case-insensitive), retaining the full original test name.
+  const m = /^(.+?)\s+vs\s+(.+?)(?:\s+\([A-Za-z]\))?$/i.exec(String(t || '').trim());
+  if (!m) return ['Unknown','Unknown'];
+  return [m[1].trim(),m[2].trim()];
+}
+function disciplineFromSide(side) {
+  const cleaned=String(side||'').trim().replace(/\s+\([A-Za-z]\)$/,'');
+  return cleaned || 'Unknown';
+}
+function prefixOf(side) {
+  const m=/^([A-Za-z]+)\d*/.exec(side);
+  return m ? m[1].toUpperCase() : 'Other';
 }
 function severity(d) {
   if (d == null || !isFinite(d)) return 'Unknown';
@@ -119,13 +128,15 @@ function normalize(reports) {
     for (const r of rep.rows || []) {
       const test = g(r, 'test') || 'Unknown';
       const [a, b] = splitTest(test);
-      const d1 = g(r, 'd1') || a, d2 = g(r, 'd2') || b;
+      const d1 = a !== 'Unknown' ? disciplineFromSide(a) : (g(r,'d1') || 'Unknown');
+      const d2 = b !== 'Unknown' ? disciplineFromSide(b) : (g(r,'d2') || 'Unknown');
       const id = g(r, 'id'), name = g(r, 'name') || id || '(no name)';
       const dist = num(g(r, 'dist'));
       let zone = g(r, 'zone');
       if (!zone) { const gl = g(r, 'grid'); zone = gl.includes(':') ? gl.split(':').pop().trim() : ''; }
-      out.push({date: rep.date, file: rep.file, id, name, key: id || (test + '|' + name), status: normStatus(g(r, 'status')),
-        test, d1, d2, pair: d1 + ' × ' + d2, zone: zone || 'Unknown', group: g(r, 'group') || '(Ungrouped)', grid: g(r, 'grid'),
+      const groupGuid = g(r, 'groupGuid'), ungroupGuid = g(r, 'ungroupGuid');
+      out.push({groupGuid, ungroupGuid, date: rep.date, file: rep.file, id, name, key: id || (test + '|' + name), status: normStatus(g(r, 'status')),
+        test, d1, d2, prefix1: prefixOf(d1), prefix2: prefixOf(d2), pair: d1 + ' × ' + d2, zone: zone || 'Unknown', group: g(r, 'group') || '(Ungrouped)', grid: g(r, 'grid'), gridLevel: g(r,'grid') ? (g(r,'grid').includes(':') ? g(r,'grid').split(':').pop().trim() : g(r,'grid')) : 'Unknown',
         item1: g(r, 'item1'), item2: g(r, 'item2'), x: num(g(r, 'x')), y: num(g(r, 'y')), z: num(g(r, 'z')),
         dist, severity: severity(dist), assigned: g(r, 'assigned')});
     }
@@ -136,7 +147,7 @@ function normalize(reports) {
 
 /* ---------- state ---------- */
 const S = {reports: [], records: [], cur: [], page: 'overview', snapshot: 'latest', printing: false, sig: '',
-  F: {date:new Set(), file:new Set(), test:new Set(), status:new Set(), d1:new Set(), d2:new Set(), zone:new Set(), levelZ:new Set(), group:new Set(),
+  F: {date:new Set(), file:new Set(), test:new Set(), status:new Set(), d1:new Set(), d2:new Set(), zone:new Set(), gridLevel:new Set(), levelZ:new Set(), group:new Set(),
       from:'', to:'', state:'all', q:''},
   cmp: {dates:new Set(), tests:new Set(), mode:'line'}, dt: {page:0, sortKey:'date', sortDir:-1}, dirty: new Set()};
 
@@ -155,7 +166,22 @@ function pass(r, except = []) {
   }
   return true;
 }
-const filtered = (except = []) => S.records.filter(r => pass(r, except));
+const filteredRaw = (except = []) => S.records.filter(r => pass(r, except));
+function collapseGroups(rows) {
+  if ($('groupCountMode').value !== 'groups') return rows;
+  const seen = new Set(), result = [];
+  for (const r of rows) {
+    const g = r.groupGuid || (r.group && r.group !== '(Ungrouped)' ? 'name:' + r.group : '');
+    // Group names are only unique within their source file and clash test.
+    // Keep status separate to avoid conflating Open and Resolved members.
+    const key = g ? [r.date,r.file,r.test,r.status,g].join('\u0001') : null;
+    if (key && seen.has(key)) continue;
+    if (key) seen.add(key);
+    result.push(r);
+  }
+  return result;
+}
+const filtered = (except = []) => collapseGroups(filteredRaw(except));
 const datesOf = R => uniq(R.map(r => r.date)).sort();
 function snapRecords(R) {
   if (S.snapshot === 'all') return R;
@@ -408,19 +434,21 @@ function pageOverview() {
     tree.push({name: a, value: sum(kids.map(k => k.value)), children: kids});
   }
   draw('ovPair', {tooltip: {formatter: p => `${(p.treePathInfo || []).slice(1).map(x => x.name).join(' × ')}<br><b>${fmt(p.value)}</b>`},
-    series: [{type: 'treemap', name: 'AllDiscipline', roam: false, nodeClick: 'zoomToNode', top: 30, bottom: 28, left: 4, right: 4, data: tree,
+    series: [{type: 'treemap', name: 'AllDiscipline', roam: false, nodeClick: 'zoomToNode', top: 38, bottom: 28, left: 4, right: 4, data: tree,
       breadcrumb: {bottom: 2, itemStyle: {color: '#334155'}}, label: {formatter: '{b}\n{c}', fontSize: 11},
-      upperLabel: {show: true, height: 20, color: '#fff', fontWeight: 600},
+      upperLabel: {show: true, height: 28, color: '#fff', fontWeight: 600, fontSize: 12, lineHeight: 18, verticalAlign: 'middle', padding: [5, 5, 3, 5], overflow: 'truncate'},
       levels: [{itemStyle: {borderColor: '#fff', borderWidth: 3, gapWidth: 3}, upperLabel: {show: false}},
         {colorSaturation: [0.35, 0.6], itemStyle: {borderColorSaturation: 0.65, gapWidth: 2, borderWidth: 2}}]}]});
 
-  const zz = sortedEntries(countBy(SR, 'zone')).slice(0, 20);
+  const levelSource = $('overviewLevelSource').value;
+  const levelValue = r => levelSource === 'z' ? r.levelZ : (r.grid ? (r.grid.includes(':') ? r.grid.split(':').pop().trim() : r.grid) : 'Unknown');
+  const zz = sortedEntries(countBy(SR, levelValue)).slice(0, 20);
   draw('ovZone', {tooltip: {trigger: 'axis', axisPointer: {type: 'shadow'}}, grid: grid({top: 30, right: 36}),
     xAxis: {type: 'value', splitLine: {lineStyle: {type: 'dashed'}}}, yAxis: {type: 'category', inverse: true, data: zz.map(e => e[0]), axisLabel: axisLabel(100)},
     series: [{type: 'bar', barMaxWidth: 18, label: {show: true, position: 'right', fontSize: 10}, emphasis: {focus: 'self'}, blur: {itemStyle: {opacity: .25}},
       itemStyle: {borderRadius: [0, 6, 6, 0], color: {type: 'linear', x: 0, y: 0, x2: 1, y2: 0, colorStops: [{offset: 0, color: '#93c5fd'}, {offset: 1, color: '#2563eb'}]}},
-      data: zz.map(e => ({value: e[1], itemStyle: S.F.zone.has(e[0]) ? {color: '#f97316'} : undefined}))}]
-  }, {click: p => crossFilter('zone', p.name, ctrl(p))});
+      data: zz.map(e => ({value: e[1], itemStyle: S.F[levelSource === 'z' ? 'levelZ' : 'zone'].has(e[0]) ? {color: '#f97316'} : undefined}))}]
+  }, {click: p => crossFilter(levelSource === 'z' ? 'levelZ' : 'gridLevel', p.name, ctrl(p))});
 }
 
 /* ================= 2. Trend ================= */
@@ -628,18 +656,36 @@ function pageChange() {
 function pageMatrix() {
   const SR = snapRecords(S.cur);
   if (!SR.length) { ['mxHeat', 'mxGraph', 'mxQuad', 'mxPairStatus'].forEach(id => empty(id)); return; }
-  const d1s = sortedEntries(countBy(SR, 'd1')).map(e => e[0]), d2s = sortedEntries(countBy(SR, 'd2')).map(e => e[0]);
+  // App L Clash Matrix reference: AR, ST, UU, BS, CV, AS, DE, then other disciplines.
+  // Sort sub-disciplines numerically (AR01, AR02, ..., ST01) rather than by clash count.
+  const matrixGroups=['AR','ST','UU','BS','CV','AS','DE'];
+  const disciplineSort=(a,b)=>{
+    const norm=x=>String(x).toUpperCase().replace(/[^A-Z0-9]/g,'');
+    const group=x=>{const v=norm(x);return matrixGroups.find(g=>v.startsWith(g))||v.match(/^[A-Z]+/)?.[0]||'ZZ';};
+    const ga=group(a),gb=group(b),ia=matrixGroups.indexOf(ga),ib=matrixGroups.indexOf(gb);
+    const ra=ia<0?matrixGroups.length:ia,rb=ib<0?matrixGroups.length:ib;
+    return ra-rb || (ra===matrixGroups.length?ga.localeCompare(gb):0) || String(a).localeCompare(String(b),undefined,{numeric:true,sensitivity:'base'});
+  };
+  const d1s=uniq(SR.map(r=>r.d1)).sort(disciplineSort), d2s=uniq(SR.map(r=>r.d2)).sort(disciplineSort);
+  const axisGroups = values => {const out=[];for(let i=0;i<values.length;){const name=prefixOf(values[i]);let end=i+1;while(end<values.length&&prefixOf(values[end])===name)end++;out.push({name,start:i,end});i=end;}return out;};
+  const xGroups=axisGroups(d2s),yGroups=axisGroups(d1s);
   const c = countBy(SR, r => r.d1 + '\u0001' + r.d2), data = [];
   d1s.forEach((a, j) => d2s.forEach((b, i) => { const v = c.get(a + '\u0001' + b); if (v) data.push([i, j, v]); }));
-  draw('mxHeat', {tooltip: {formatter: p => `${d1s[p.value[1]]} × ${d2s[p.value[0]]}<br><b>${fmt(p.value[2])}</b> clashesClash`},
-    grid: grid({top: 24, bottom: 60}), xAxis: {type: 'category', data: d2s, position: 'top', splitArea: {show: true}, axisLabel: {interval: 0, rotate: d2s.length > 10 ? 35 : 0}},
-    yAxis: {type: 'category', data: d1s, inverse: true, splitArea: {show: true}},
+  draw('mxHeat', {graphic: [], tooltip: {formatter: p => `${d1s[p.value[1]]} × ${d2s[p.value[0]]}<br><b>${fmt(p.value[2])}</b> clashesClash`},
+    grid: grid({top: 118, bottom: 75, left: 138, right: 32}), xAxis: {type: 'category', data: d2s, position: 'top', splitArea: {show: true}, axisLabel: {interval: 0, rotate: d2s.length > 10 ? 60 : 0, fontSize: 10, hideOverlap: false}},
+    yAxis: {type: 'category', data: d1s, inverse: true, splitArea: {show: true}, axisLabel: {interval: 0, fontSize: 10, width: 92, overflow: 'truncate'}},
     visualMap: {min: 0, max: Math.max(1, ...data.map(d => d[2])), calculable: true, orient: 'horizontal', left: 'center', bottom: 4, itemHeight: 200, text: ['High', 'Low'],
       inRange: {color: ['#eff6ff', '#93c5fd', '#3b82f6', '#1d4ed8', '#172554']}},
     series: [{type: 'heatmap', data, label: {show: true, fontSize: 11}, itemStyle: {borderColor: '#fff', borderWidth: 2, borderRadius: 3},
       emphasis: {itemStyle: {shadowBlur: 12, shadowColor: 'rgba(0,0,0,.45)', borderColor: '#f97316', borderWidth: 2}}}]
   }, {click: p => { const a = d1s[p.value[1]], b = d2s[p.value[0]]; const add = ctrl(p); if (!add) { S.F.d1.clear(); S.F.d2.clear(); } S.F.d1.add(a); S.F.d2.add(b); syncFilters(); update(); toast(`Filtered ${a} × ${b}`); }});
 
+  // Group bands are drawn in chart pixels after ECharts has laid out the category axes.
+  const matrixChart=chart('mxHeat');
+  const groupGraphics=[];
+  xGroups.forEach(g=>{const x1=matrixChart.convertToPixel({xAxisIndex:0},g.start),x2=matrixChart.convertToPixel({xAxisIndex:0},g.end-1);if(Number.isFinite(x1)&&Number.isFinite(x2))groupGraphics.push({type:'text',silent:true,style:{x:(x1+x2)/2,y:13,text:g.name,fill:'#1e3a5f',font:'bold 12px Segoe UI',textAlign:'center'}});});
+  yGroups.forEach(g=>{const y1=matrixChart.convertToPixel({yAxisIndex:0},g.start),y2=matrixChart.convertToPixel({yAxisIndex:0},g.end-1);if(Number.isFinite(y1)&&Number.isFinite(y2))groupGraphics.push({type:'text',silent:true,style:{x:12,y:(y1+y2)/2,text:g.name,fill:'#1e3a5f',font:'bold 12px Segoe UI',textVerticalAlign:'middle'}});});
+  matrixChart.setOption({graphic:groupGraphics});
   const inv = new Map(), self = new Map(), edges = new Map();
   for (const r of SR) {
     inv.set(r.d1, (inv.get(r.d1) || 0) + 1); if (r.d2 !== r.d1) inv.set(r.d2, (inv.get(r.d2) || 0) + 1);
@@ -658,8 +704,8 @@ function pageMatrix() {
   const avgN = sum(pairs.map(x => x.n)) / pairs.length, avgR = pct(sum(pairs.map(x => x.o)), sum(pairs.map(x => x.n)));
   const mxO = Math.max(1, ...pairs.map(x => x.o)), top8 = new Set([...pairs].sort((a, b) => b.o - a.o).slice(0, 8).map(x => x.p));
   draw('mxQuad', {tooltip: {formatter: p => `${p.data.name}<br>Clash <b>${fmt(p.data.value[0])}</b> · OpenRate <b>${p.data.value[1]}%</b><br>Open ${fmt(p.data.value[2])}`},
-    grid: grid({top: 30, right: 70, bottom: 30}), xAxis: {type: 'value', name: 'Clash Count', nameLocation: 'middle', nameGap: 26, scale: true, splitLine: {lineStyle: {type: 'dashed'}}},
-    yAxis: {type: 'value', name: 'OpenResolution Rate (%)', nameLocation: 'middle', nameGap: 34, max: 100, splitLine: {lineStyle: {type: 'dashed'}}},
+    grid: grid({top: 55, right: 90, bottom: 60, left: 100}), xAxis: {type: 'value', name: 'Clash Count', nameLocation: 'middle', nameGap: 26, scale: true, splitLine: {lineStyle: {type: 'dashed'}}},
+    yAxis: {type: 'value', name: 'Open Rate (%)', nameLocation: 'middle', nameGap: 58, nameRotate: 90, nameTextStyle: {fontSize: 12, padding: [0, 0, 0, 0]}, max: 100, splitLine: {lineStyle: {type: 'dashed'}}},
     series: [{type: 'scatter', data: pairs.map(x => ({name: x.p, value: [x.n, x.rate, x.o],
         itemStyle: {color: x.rate >= avgR && x.n >= avgN ? '#ef4444' : x.rate >= avgR ? '#f59e0b' : x.n >= avgN ? '#3b82f6' : '#22c55e', opacity: .8},
         label: {show: top8.has(x.p), formatter: '{b}', position: 'top', fontSize: 10}})),
@@ -698,7 +744,7 @@ function pageHier() {
   const levels = ['hL1', 'hL2', 'hL3'].map(id => $(id).value).filter(Boolean).filter((v, i, a) => a.indexOf(v) === i);
   const top = +$('hTop').value, valFn = $('hMetric').value === 'open' ? (r => r.closed ? 0 : 1) : (() => 1);
   const tree = buildTree(SR, levels, top, valFn);
-  if (!tree.length) { ['hSun', 'hTree', 'hSankey', 'hTreeDiag'].forEach(id => empty(id)); return; }
+  if (!tree.length) { ['hSun', 'hTree'].forEach(id => empty(id)); return; }
   const path = p => (p.treePathInfo || []).slice(1).map(x => x.name).join(' › ');
   draw('hSun', {tooltip: {formatter: p => `${path(p)}<br><b>${fmt(p.value)}</b>`},
     series: [{type: 'sunburst', data: tree, radius: [30, '94%'], center: ['50%', '52%'], sort: undefined, nodeClick: 'rootToNode',
@@ -706,76 +752,97 @@ function pageHier() {
       levels: [{}, {r0: 30, r: '42%', label: {rotate: 'tangential', fontSize: 11, minAngle: 8}},
         {r0: '42%', r: '72%', label: {align: 'right', fontSize: 10, minAngle: 6}}, {r0: '72%', r: '94%', label: {position: 'outside', fontSize: 9, minAngle: 5, silent: false}}]}]});
   draw('hTree', {tooltip: {formatter: p => `${path(p)}<br><b>${fmt(p.value)}</b>`},
-    series: [{type: 'treemap', name: 'All', data: tree, top: 30, bottom: 30, left: 4, right: 4, roam: false, nodeClick: 'zoomToNode', leafDepth: levels.length > 2 ? 2 : null,
-      breadcrumb: {bottom: 4}, label: {formatter: '{b}\n{c}', fontSize: 11}, upperLabel: {show: true, height: 20, color: '#fff'},
+    series: [{type: 'treemap', name: 'All', data: tree, top: 38, bottom: 30, left: 4, right: 4, roam: false, nodeClick: 'zoomToNode', leafDepth: levels.length > 2 ? 2 : null,
+      breadcrumb: {bottom: 4}, label: {formatter: '{b}\n{c}', fontSize: 11}, upperLabel: {show: true, height: 28, color: '#fff', fontSize: 12, lineHeight: 18, verticalAlign: 'middle', padding: [5, 5, 3, 5], overflow: 'truncate'},
       levels: [{itemStyle: {borderColor: '#e2e8f0', borderWidth: 0, gapWidth: 3}, upperLabel: {show: false}},
         {itemStyle: {borderColor: '#475569', borderWidth: 4, gapWidth: 2}, colorSaturation: [.35, .55]},
         {itemStyle: {borderWidth: 2, gapWidth: 1, borderColorSaturation: .6}, colorSaturation: [.3, .6]}]}]});
-  const nodes = new Map(), links = new Map();
-  const walk = (ns, depth, parent) => ns.forEach(n => {
-    const id = depth + '|' + n.name; const old = nodes.get(id); nodes.set(id, {name: id, depth, value: (old ? old.value : 0) + n.value, itemStyle: n.itemStyle});
-    if (parent) links.set(parent + '\u0001' + id, (links.get(parent + '\u0001' + id) || 0) + n.value);
-    if (n.children) walk(n.children, depth + 1, id);
-  });
-  walk(tree, 0, null);
-  if (levels.length < 2) empty('hSankey', 'Sankey requires at least 2 levels');
-  else draw('hSankey', {tooltip: {trigger: 'item', formatter: p => p.dataType === 'edge' ? `${p.data.source.split('|')[1]} → ${p.data.target.split('|')[1]}<br><b>${fmt(p.value)}</b>` : `${p.name.split('|')[1]}<br><b>${fmt(p.data.value)}</b>`},
-    series: [{type: 'sankey', left: 8, right: 150, top: 16, bottom: 16, nodeGap: 6, nodeWidth: 16, layoutIterations: 48, emphasis: {focus: 'adjacency'},
-      label: {formatter: p => p.name.split('|')[1] + '  ' + fmt(p.data.value), fontSize: 11}, lineStyle: {color: 'gradient', curveness: .5, opacity: .3},
-      data: [...nodes.values()], links: [...links].map(([k, v]) => { const [s, t] = k.split('\u0001'); return {source: s, target: t, value: v}; })}]});
-  draw('hTreeDiag', {tooltip: {trigger: 'item', formatter: p => `${p.name}<br><b>${fmt(p.value)}</b>`},
-    series: [{type: 'tree', data: [{name: 'All', value: sum(tree.map(t => t.value)), children: tree}],
-      top: 10, bottom: 10, left: 110, right: 220, orient: 'LR', symbolSize: 10, initialTreeDepth: 1, expandAndCollapse: true, roam: true,
-      label: {position: 'left', verticalAlign: 'middle', align: 'right', fontSize: 11, formatter: p => `${p.name}  ${fmt(p.value)}`},
-      leaves: {label: {position: 'right', align: 'left'}}, emphasis: {focus: 'descendant'}, animationDurationUpdate: 500,
-      itemStyle: {color: '#2563eb', borderColor: '#2563eb'}, lineStyle: {color: '#cbd5e1', width: 1.5, curveness: .5}}]});
+
 }
 
 /* ================= 7. Spatial ================= */
 let spSeries = [];
-function pageSpatial() {
-  const SR = snapRecords(S.cur), P = SR.filter(r => r.x != null && r.y != null);
-  if (!P.length) {
-    ['spXY', 'spHeat', 'spXZ'].forEach(id => empty(id, 'Current data has noClashpoint coordinates (X / Y / Z).Navisworks XML Reportusually includes coordinates.'));
-    table('spTable', ['Definitions'], [['Export XML Reportor include CSV/XLSX in X, Y, Z columns to enable spatial analysis']]); return;
+/* ================= 7. Spatial: three offline Plotly 3D charts ================= */
+const spatial3dIds = ['spXY','spHeat','spXZ'];
+let spatial3dRows = [];
+function plot3d(id, traces, layout) {
+  const el = $(id);
+  if (typeof Plotly === 'undefined') { el.textContent = '3D library missing: vendor/plotly.min.js'; return; }
+  const base = {paper_bgcolor:'#fff',plot_bgcolor:'#fff',margin:{l:4,r:4,t:16,b:4},
+    font:{family:'Segoe UI, Arial, sans-serif',size:11,color:'#41536b'},showlegend:true,
+    legend:{orientation:'h',x:0,y:1.07,bgcolor:'rgba(255,255,255,.85)'},
+    scene:{aspectmode:'data',xaxis:{title:'X',backgroundcolor:'#f8fafc',gridcolor:'#e2e8f0',showbackground:true},
+      yaxis:{title:'Y',backgroundcolor:'#f8fafc',gridcolor:'#e2e8f0',showbackground:true},
+      zaxis:{title:'Z (Elevation)',backgroundcolor:'#f8fafc',gridcolor:'#e2e8f0',showbackground:true},
+      camera:{eye:{x:1.55,y:1.55,z:.85}}}};
+  const cfg={responsive:true,displaylogo:false,scrollZoom:true,modeBarButtonsToRemove:['lasso2d','select2d'],toImageButtonOptions:{format:'png',scale:2,filename:'clash_'+id}};
+  Plotly.react(el,traces,Object.assign(base,layout||{}),cfg).then(()=>{
+    if (el.removeAllListeners) el.removeAllListeners('plotly_click');
+    el.on('plotly_click',event=>{
+      const point=event.points&&event.points[0];if(!point)return;
+      const index=point.customdata;
+      const r=Number.isInteger(index)?spatial3dRows[index]:null;
+      if(!r)return;
+      $('spSelInfo').textContent=`Selected: ${r.name||r.id||'Clash'} · ${r.test} · Z ${r.z}`;
+      table('spTable',['Detection Date','Clash Test','Clash Name','Status','Zone','X','Y','Z','Clash ID'],
+        [[r.date,r.test,r.name,r.status,r.zone,r.x,r.y,r.z,r.id]]);
+    });
+  }).catch(e=>{console.error('3D render error',id,e);el.textContent='Unable to render 3D chart: '+e.message;});
+}
+function spatialEmpty(text) {
+  for (const id of spatial3dIds) {
+    const el=$(id);
+    if(typeof Plotly!=='undefined' && el.data) Plotly.purge(el);
+    el.textContent=text;
+    el.style.display='flex';el.style.alignItems='center';el.style.justifyContent='center';el.style.color='#94a3b8';
   }
-  const sts = orderStatus(uniq(P.map(r => r.status))), mm = r => r.dist == null ? 0 : Math.abs(r.dist) * (Math.abs(r.dist) < 5 ? 1000 : 1);
-  spSeries = sts.map(s => P.filter(r => r.status === s));
-  const sz = v => Math.max(5, Math.min(20, 4 + Math.sqrt(v[2]) * .9));
-  const tip = p => { const r = spSeries[p.seriesIndex][p.dataIndex]; return `${esc(r.name)} · ${esc(r.test)}<br>Status ${r.status} · ${esc(r.grid || r.zone)}<br>X ${r.x} · Y ${r.y}${r.z != null ? ' · Z ' + r.z : ''}<br>Depth ${fmt(mm(r))} mm`; };
-  draw('spXY', {tooltip: {trigger: 'item', formatter: tip}, legend: legend({right: 170}), grid: grid({top: 40, bottom: 50, right: 40}),
-    toolbox: toolbox({brush: {type: ['rect', 'polygon', 'clear'], title: {rect: 'Rectangle Brush', polygon: 'Lasso Brush', clear: 'Clear Selection'}}, dataZoom: {title: {zoom: 'ZoneZoom', back: 'Restore'}}}),
-    brush: {xAxisIndex: 'all', yAxisIndex: 'all', brushStyle: {borderWidth: 1, color: 'rgba(37,99,235,.12)', borderColor: '#2563eb'}, outOfBrush: {colorAlpha: .15}},
-    dataZoom: [{type: 'inside', xAxisIndex: 0}, {type: 'inside', yAxisIndex: 0}, {type: 'slider', xAxisIndex: 0, bottom: 4, height: 14}, {type: 'slider', yAxisIndex: 0, right: 4, width: 14}],
-    xAxis: {type: 'value', name: 'X', nameLocation: 'middle', nameGap: 24, scale: true, splitLine: {lineStyle: {type: 'dashed', opacity: .5}}}, yAxis: {type: 'value', name: 'Y', nameLocation: 'middle', nameGap: 30, scale: true, splitLine: {lineStyle: {type: 'dashed', opacity: .5}}},
-    series: spSeries.map((rs, i) => ({name: sts[i], type: 'scatter', symbolSize: sz, itemStyle: {color: statusColor(sts[i]), opacity: .75, borderColor: '#fff', borderWidth: .5},
-      emphasis: {focus: 'series', scale: 1.8, itemStyle: {opacity: 1, borderColor: '#0f172a', borderWidth: 1.5}}, blur: {itemStyle: {opacity: .08}},
-      large: rs.length > 4000, data: rs.map(r => [r.x, r.y, mm(r)])}))
-  }, {brush: e => {
-    const sel = []; for (const b of (e.batch || [])) for (const s of (b.selected || [])) for (const i of s.dataIndex) { const r = spSeries[s.seriesIndex] && spSeries[s.seriesIndex][i]; if (r) sel.push(r); }
-    $('spSelInfo').textContent = sel.length ? `Selected ${fmt(sel.length)} clashesClash (showing first 300 clashes)` : 'in X–Y use the chart toolbox brush tool';
-    table('spTable', ['Clash Test', 'Name', 'Status', 'Grid', 'Zone', 'X', 'Y', 'Z', 'Depth mm'],
-      sel.slice(0, 300).map(r => [r.test, r.name, {badge: r.status}, r.grid, r.zone, r.x, r.y, r.z ?? '', +mm(r).toFixed(0)]), {num: [5, 6, 7, 8]});
-  }});
-  const NX = 24, NY = 14, xs = P.map(r => r.x), ys = P.map(r => r.y);
-  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-  const bx = (x1 - x0) / NX || 1, by = (y1 - y0) / NY || 1, bins = new Map();
-  for (const r of P) { const i = Math.min(NX - 1, Math.floor((r.x - x0) / bx)), j = Math.min(NY - 1, Math.floor((r.y - y0) / by)); bins.set(i + ',' + j, (bins.get(i + ',' + j) || 0) + 1); }
-  const hd = [...bins].map(([k, v]) => [...k.split(',').map(Number), v]);
-  draw('spHeat', {tooltip: {formatter: p => `X ${(x0 + p.value[0] * bx).toFixed(1)}–${(x0 + (p.value[0] + 1) * bx).toFixed(1)}<br>Y ${(y0 + p.value[1] * by).toFixed(1)}–${(y0 + (p.value[1] + 1) * by).toFixed(1)}<br><b>${p.value[2]}</b> clashesClash`},
-    grid: grid({top: 16, bottom: 50}), xAxis: {type: 'category', data: Array.from({length: NX}, (_, i) => (x0 + (i + .5) * bx).toFixed(0)), name: 'X', axisLabel: {fontSize: 9}},
-    yAxis: {type: 'category', data: Array.from({length: NY}, (_, j) => (y0 + (j + .5) * by).toFixed(0)), name: 'Y', axisLabel: {fontSize: 9}},
-    visualMap: {min: 0, max: Math.max(1, ...hd.map(d => d[2])), calculable: true, orient: 'horizontal', left: 'center', bottom: 0, itemHeight: 160,
-      inRange: {color: ['#fefce8', '#fde047', '#f97316', '#dc2626', '#7f1d1d']}},
-    series: [{type: 'heatmap', data: hd, emphasis: {itemStyle: {borderColor: '#0f172a', borderWidth: 1.5}}}]});
-  const Z = P.filter(r => r.z != null);
-  if (!Z.length) empty('spXZ', 'No Z coordinates');
-  else draw('spXZ', {tooltip: {trigger: 'item', formatter: p => { const r = p.data[2]; return `${esc(r.name)} · ${esc(r.test)}<br>X ${r.x} · Z ${r.z}`; }}, legend: legend(), grid: grid({top: 40, bottom: 28}),
-    toolbox: toolbox({dataZoom: {title: {zoom: 'ZoneZoom', back: 'Restore'}}}), dataZoom: [{type: 'inside', xAxisIndex: 0}, {type: 'inside', yAxisIndex: 0}],
-    xAxis: {type: 'value', name: 'X', nameLocation: 'middle', nameGap: 24, scale: true, splitLine: {lineStyle: {type: 'dashed', opacity: .5}}}, yAxis: {type: 'value', name: 'Z (Elevation)', nameLocation: 'middle', nameGap: 30, scale: true, splitLine: {lineStyle: {type: 'dashed', opacity: .5}}},
-    series: sts.map(s => ({name: s, type: 'scatter', symbolSize: 6, itemStyle: {color: statusColor(s), opacity: .7}, emphasis: {focus: 'series', scale: 2}, blur: {itemStyle: {opacity: .08}},
-      data: Z.filter(r => r.status === s).map(r => [r.x, r.z, r])}))});
-  if (!$('spTable').firstChild || $('spTable').querySelector('td.hint') || $('spTable').textContent.includes('coordinates')) table('spTable', ['Note'], [['Use the brush tool in the X–Y chart to select clashes; results will appear here.']]);
+  table('spTable',['Information'],[[text]]);
+}
+function pageSpatial() {
+  const SR=snapRecords(S.cur);
+  const points=SR.filter(r=>Number.isFinite(r.x)&&Number.isFinite(r.y)&&Number.isFinite(r.z));
+  if(!points.length) {spatialEmpty('No valid X / Y / Z coordinates in the selected clash results.');return;}
+  for(const id of spatial3dIds){const el=$(id);el.style.display='block';el.style.color='';}
+  spatial3dRows=points;
+  const statuses=orderStatus(uniq(points.map(r=>r.status)));
+  const colors={New:'#ef4444',Active:'#f59e0b',Resolved:'#22c55e',Reviewed:'#3b82f6',Approved:'#8b5cf6'};
+  const hover=r=>`${r.name||r.id||'Clash'}<br>${r.test}<br>Status: ${r.status}<br>Zone: ${r.zone}<br>X: ${r.x}<br>Y: ${r.y}<br>Z: ${r.z}`;
+  // 1. True 3D point cloud; each point retains its source row index.
+  const cloud=statuses.map(status=>{
+    const idx=points.map((r,i)=>r.status===status?i:-1).filter(i=>i>=0);
+    return {type:'scatter3d',mode:'markers',name:status,
+      x:idx.map(i=>points[i].x),y:idx.map(i=>points[i].y),z:idx.map(i=>points[i].z),
+      customdata:idx,text:idx.map(i=>hover(points[i])),hovertemplate:'%{text}<extra></extra>',
+      marker:{size:4,opacity:.8,color:colors[status]||'#64748b',line:{width:.25,color:'#fff'}}};
+  });
+  plot3d('spXY',cloud,{scene:{aspectmode:'data',camera:{eye:{x:1.7,y:1.4,z:.9}}}});
+
+  // 2. 3D spatial hotspot density. Bin X,Y,Z (not just X/Y), show each occupied voxel as a sized 3D marker.
+  const bounds=axis=>[Math.min(...points.map(r=>r[axis])),Math.max(...points.map(r=>r[axis]))];
+  const [xmin,xmax]=bounds('x'),[ymin,ymax]=bounds('y'),[zmin,zmax]=bounds('z');
+  const NX=14,NY=14,NZ=9;
+  const bin=(v,min,max,n)=>max===min?0:Math.min(n-1,Math.floor((v-min)/(max-min)*n));
+  const bins=new Map();
+  points.forEach((r,i)=>{const a=bin(r.x,xmin,xmax,NX),b=bin(r.y,ymin,ymax,NY),c=bin(r.z,zmin,zmax,NZ),key=[a,b,c].join(',');
+    let cell=bins.get(key);if(!cell){cell={x:0,y:0,z:0,n:0,first:i};bins.set(key,cell)}cell.x+=r.x;cell.y+=r.y;cell.z+=r.z;cell.n++;});
+  const vox=[...bins.values()],mx=Math.max(...vox.map(v=>v.n));
+  plot3d('spHeat',[{type:'scatter3d',mode:'markers',name:'3D Density',showlegend:false,
+    x:vox.map(v=>v.x/v.n),y:vox.map(v=>v.y/v.n),z:vox.map(v=>v.z/v.n),customdata:vox.map(v=>v.first),
+    text:vox.map(v=>`${v.n} clashes in 3D spatial bin`),hovertemplate:'%{text}<br>X %{x:.2f}<br>Y %{y:.2f}<br>Z %{z:.2f}<extra></extra>',
+    marker:{size:vox.map(v=>5+19*Math.cbrt(v.n/mx)),opacity:.75,color:vox.map(v=>v.n),colorscale:'YlOrRd',showscale:true,
+      colorbar:{title:'Clashes',thickness:10,len:.65},line:{color:'#fff',width:.3}}}],
+    {scene:{aspectmode:'data',camera:{eye:{x:1.3,y:1.5,z:1.2}}}});
+
+  // 3. True 3D elevation scatter: all X,Y,Z coordinates; color encodes Z.
+  const order=points.map((r,i)=>i).sort((a,b)=>points[a].z-points[b].z);
+  plot3d('spXZ',[{type:'scatter3d',mode:'markers',name:'Elevation',showlegend:false,
+    x:order.map(i=>points[i].x),y:order.map(i=>points[i].y),z:order.map(i=>points[i].z),customdata:order,
+    text:order.map(i=>hover(points[i])),hovertemplate:'%{text}<extra></extra>',
+    marker:{size:4.5,opacity:.85,color:order.map(i=>points[i].z),colorscale:'Viridis',showscale:true,
+      colorbar:{title:'Z',thickness:10,len:.7},line:{width:.2,color:'#fff'}}}],
+    {scene:{aspectmode:'data',camera:{eye:{x:1.8,y:.65,z:1.15}}}});
+  $('spSelInfo').textContent=`${fmt(points.length)} clashes with valid X, Y and Z. Orbit: drag · Zoom: wheel · Inspect: click point.`;
+  table('spTable',['Information'],[['Click any 3D point to inspect its clash record. All three views respect the existing filters.']]);
 }
 
 /* ================= 8. Chart builder ================= */
@@ -864,7 +931,7 @@ function pageBuilder() {
       const data = cats.map((c, i) => ({name: c, value: xs[i][1], children: SD ? sers.map((s, j) => ({name: s, value: M2[j][i], itemStyle: SD === 'status' ? {color: statusColor(s)} : undefined})).filter(k => k.value > 0) : undefined}));
       draw('bChart', {tooltip: {formatter: p => `${(p.treePathInfo || []).slice(1).map(x => x.name).join(' › ')}<br><b>${fmt(p.value)}</b>`},
         series: [T === 'treemap'
-          ? {type: 'treemap', name: 'All', data, top: 30, bottom: 30, nodeClick: 'zoomToNode', breadcrumb: {bottom: 4}, label: {formatter: '{b}\n{c}'}, upperLabel: {show: true, height: 20, color: '#fff'},
+          ? {type: 'treemap', name: 'All', data, top: 30, bottom: 30, nodeClick: 'zoomToNode', breadcrumb: {bottom: 4}, label: {formatter: '{b}\n{c}'}, upperLabel: {show: true, height: 28, color: '#fff', fontSize: 12, lineHeight: 18, verticalAlign: 'middle', padding: [5, 5, 3, 5], overflow: 'truncate'},
              levels: [{itemStyle: {gapWidth: 3, borderWidth: 0}, upperLabel: {show: false}}, {itemStyle: {gapWidth: 1, borderWidth: 3, borderColor: '#475569'}, colorSaturation: [.35, .55]}]}
           : {type: 'sunburst', data, radius: [30, '92%'], nodeClick: 'rootToNode', emphasis: {focus: 'ancestor'}, itemStyle: {borderColor: '#fff', borderWidth: 2}, label: {rotate: 'radial', fontSize: 10, minAngle: 6}}]}); break; }
     case 'heatmap': {
@@ -897,6 +964,7 @@ function pageDetails() {
   const slice = S.printing ? rows.slice(0, 200) : rows.slice(S.dt.page * size, (S.dt.page + 1) * size);
   $('dtInfo').textContent = `Total ${fmt(rows.length)} records (affected byAllfilters)` + (S.printing && rows.length > 200 ? ', PDF includes first 200 clashes, export full data as CSV' : '');
   $('dtPage').textContent = `${S.dt.page + 1} / ${pages}`;
+  $('dtJump').max = String(pages); $('dtJump').value = String(S.dt.page + 1);
   table('dtTable', DT_COLS.map(c => c[1]), slice.map(r => DT_COLS.map(([k]) => k === 'status' ? {badge: r.status} : (r[k] ?? ''))), {
     num: [10], sortCol: DT_COLS.findIndex(c => c[0] === S.dt.sortKey), sortDir: S.dt.sortDir,
     onSort: i => { const k = DT_COLS[i][0]; S.dt.sortDir = S.dt.sortKey === k ? -S.dt.sortDir : 1; S.dt.sortKey = k; S.dt.page = 0; pageDetails(); }});
@@ -947,10 +1015,10 @@ function showPage(p) {
 
 function syncFilters() {
   for (const d of FILTER_DIMS) {
-    const c = countBy(filtered([d]), d);
+    const c = countBy(filteredRaw([d]), d);
     const vals = uniq(S.records.map(r => r[d]));
     vals.sort((a, b) => d === 'status' ? STATUS_ORDER.indexOf(a) - STATUS_ORDER.indexOf(b) : String(a).localeCompare(String(b), undefined, {numeric: true}));
-    MS[d].setOptions(vals.map(v => ({v, c: c.get(v) || 0})));
+    if (MS[d]) MS[d].setOptions(vals.map(v => ({v, c: c.get(v) || 0}))); 
   }
   $('q').value = S.F.q; $('from').value = S.F.from; $('to').value = S.F.to;
   document.querySelectorAll('#stateSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === S.F.state));
@@ -979,52 +1047,116 @@ function resetAll() {
   syncFilters(); update(); toast('All filters cleared');
 }
 
-async function refresh(silent = false) {
+let selectedReportNames = [];
+let selectedProject = "";
+let projectListRequest = 0;
+async function showProjectChooser(){
+  const requestId = ++projectListRequest;
+  $("reportChooser").hidden=true;$("projectChooser").hidden=false;
+  const host=$("projectChooserList");host.replaceChildren();
+  try{const res=await fetch("api/projects",{cache:"no-store"});if(!res.ok)throw Error("HTTP "+res.status);const data=await res.json();
+    if(requestId !== projectListRequest) return;
+    const uniqueProjects = [...new Map(data.projects.map(project => [project.name, project])).values()];
+    for(const project of uniqueProjects){const btn=document.createElement("button");btn.type="button";btn.className="project-choice";btn.textContent=project.name+" ("+project.files+" reports)";btn.addEventListener("click",()=>{selectedProject=project.name;$('brandTitle').textContent='◈ Clash Intelligence - '+selectedProject;selectedReportNames=[];$("projectChooser").hidden=true;showReportChooser();});host.append(btn);}
+    $("projectChooserStatus").textContent=uniqueProjects.length?"Select one project to continue.":"No project folders found. Create folders under clash_data.";
+  }catch(e){$("projectChooserStatus").textContent="Unable to list projects: "+e.message;}
+}
+
+async function showReportChooser() {
+  if(!selectedProject){showProjectChooser();return;}
+  const box=$('reportChooser');box.hidden=false;
+  $('reportChooserTitle').textContent='Select Clash Reports · '+selectedProject;
+  $('reportChooserStatus').textContent='Reading report filenames...';
   try {
-    if (location.protocol === 'file:') throw new Error('Start python serve_bi.py and open http://localhost:8080/ (do not open the HTML file directly).');
-    const res = await fetch('api/reports', {cache: 'no-store'});
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    const js = await res.json();
-    const sig = JSON.stringify((js.reports || []).map(r => [r.file, r.modified, r.count]));
-    if (silent && sig === S.sig) return;
-    const isNew = S.sig && sig !== S.sig; S.sig = sig;
-    S.reports = js.reports || []; S.records = normalize(S.reports); await fetchLevels();
-    S.reports.forEach(r => { delete r.rows; });
-    const errs = (js.errors || []).map(e => `⚠ ${e.file}: ${e.error}`);
-    const und = S.reports.filter(r => r.date === 'Undated').map(r => `⚠ ${r.file}: Filename does not contain a YYYYMMDD date`);
-    $('msg').textContent = [...errs, ...und].join('\n');
-    $('dataInfo').textContent = `${S.reports.length} reports · ${fmt(S.records.length)} records · ${datesOf(S.records).length} detection dates · Updated at ${new Date().toLocaleTimeString()}`;
-    if (!S.reports.length) $('msg').textContent = 'clash_data Filefolder has noReport.Upload or use FTP to add a file named YYYYMMDD named CSV / XLSX / XML File.';
-    syncFilters(); update();
-    if (isNew) toast('New data detected, Updated');
-  } catch (e) {
-    $('msg').textContent = 'Unable to load data:' + e.message;
-    $('dataInfo').textContent = 'Not connected to data server';
-    if (!silent) { S.cur = []; updateKpis(); renderPage(S.page); }
-  }
+    const res=await fetch('api/report-files?project='+encodeURIComponent(selectedProject),{cache:'no-store'});
+    if(!res.ok)throw Error('HTTP '+res.status);
+    const data=await res.json();const host=$('reportChooserList');host.replaceChildren();
+    for(const file of data.files){
+      const label=document.createElement('label'),cb=document.createElement('input'),name=document.createElement('span'),size=document.createElement('small');
+      cb.type='checkbox';cb.value=file.name;cb.checked=selectedReportNames.includes(file.name);
+      name.textContent=file.name;size.textContent=(file.bytes/1048576).toFixed(1)+' MB';
+      label.append(cb,name,size);host.append(label);
+    }
+    $('reportChooserStatus').textContent=`${data.files.length} available reports. Select at least one.`;
+  }catch(e){$('reportChooserStatus').textContent='Unable to list reports: '+e.message}
+}
+function selectedInChooser(){return [...$('reportChooserList').querySelectorAll('input:checked')].map(x=>x.value)}
+let refreshBusy = false;
+function loadingUpdate(done,total,label,detail) {
+  const box=$('loadingPanel');box.hidden=false;
+  const percent=total?Math.round(done/total*100):0;
+  $('loadingProgress').value=percent;
+  $('loadingPercent').textContent=percent+'%';
+  $('loadingLabel').textContent=label;
+  $('loadingFile').textContent=detail || '';
+}
+async function refresh(silent = false) {
+  if(refreshBusy) return;
+  refreshBusy=true;
+  const reports=[],errors=[];
+  let total=0,done=0;
+  loadingUpdate(0,0,'Loading clash reports...','Connecting to the server');
+  try {
+    if(location.protocol==='file:')throw Error('Open this dashboard through the Python server, not file://');
+    const params=new URLSearchParams();params.set('project',selectedProject);selectedReportNames.forEach(name=>params.append('file',name));
+    const res=await fetch('api/reports/stream?'+params.toString(),{cache:'no-store'});
+    if(!res.ok)throw Error('HTTP '+res.status);
+    if(!res.body)throw Error('Streaming is not supported by this browser');
+    const reader=res.body.getReader(),decoder=new TextDecoder();let buffer='';
+    const processLine=line=>{
+      if(!line.trim())return;
+      const e=JSON.parse(line);
+      if(e.type==='start'){total=e.total;loadingUpdate(0,total,'Loading clash reports...',`${total} report files found`)}
+      if(e.type==='progress')loadingUpdate(done,total,'Parsing clash reports...',`File ${e.index+1} of ${total}: ${e.file}`);
+      if(e.type==='report'){reports.push(e.report);done=e.index;loadingUpdate(done,total,'Reading clash reports...',`Completed ${done} / ${total}: ${e.report.file}`)}
+      if(e.type==='error'){errors.push({file:e.file,error:e.error});done=e.index;loadingUpdate(done,total,'Reading clash reports...',`Skipped ${e.file}: ${e.error}`)}
+      if(e.type==='complete')loadingUpdate(total,total,'Loading complete',`${reports.length} reports loaded; ${errors.length} errors`);
+    };
+    while(true){const {value,done:finished}=await reader.read();if(finished)break;
+      buffer+=decoder.decode(value,{stream:true});let pos;
+      while((pos=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,pos);buffer=buffer.slice(pos+1);processLine(line)}
+    }
+    buffer+=decoder.decode();if(buffer.trim())processLine(buffer);
+    const sig=selectedProject+JSON.stringify(reports.map(r=>[r.file,r.modified,r.count]));
+    if(silent&&sig===S.sig)return;
+    const isNew=S.sig&&sig!==S.sig;S.sig=sig;
+    S.reports=reports;S.records=normalize(S.reports);await fetchLevels();
+    S.reports.forEach(r=>{delete r.rows});
+    const errs=errors.map(e=>`⚠ ${e.file}: ${e.error}`);
+    const und=S.reports.filter(r=>r.date==='Undated').map(r=>`⚠ ${r.file}: Missing YYYYMMDD date in filename`);
+    $('msg').textContent=[...errs,...und].join('\n');
+    $('brandTitle').textContent='◈ Clash Intelligence - '+selectedProject;
+    $('dataInfo').textContent=`${S.reports.length} reports · ${fmt(S.records.length)} records · ${datesOf(S.records).length} detection dates · Updated at ${new Date().toLocaleTimeString()}`;
+    if(!S.reports.length&&!errors.length)$('msg').textContent='No reports found in clash_data.';
+    syncFilters();update();if(isNew)toast('New data detected and loaded');
+  }catch(e){$('msg').textContent='Unable to load data: '+e.message;
+    loadingUpdate(done,total,'Loading failed',e.message);
+    if(!silent){S.cur=[];updateKpis();renderPage(S.page)}
+  }finally{refreshBusy=false;setTimeout(()=>{$('loadingPanel').hidden=true},2500)}
 }
 async function upload(files) {
   let ok = 0;
   for (const f of files) {
     try {
       toast('Uploading ' + f.name + ' …');
-      const res = await fetch('api/upload', {method: 'POST', headers: {'X-Filename': encodeURIComponent(f.name), 'Content-Type': 'application/octet-stream'}, body: f});
+      const res = await fetch('api/upload', {method: 'POST', headers: {'X-Filename': encodeURIComponent(f.name), 'X-Project': selectedProject, 'Content-Type': 'application/octet-stream'}, body: f});
       const js = await res.json(); if (!res.ok) throw new Error(js.error || 'HTTP ' + res.status);
       ok++; if (js.warning) $('msg').textContent += `\n⚠ ${f.name}: ${js.warning}`;
     } catch (e) { $('msg').textContent += `\n✕ ${f.name}: ${e.message}`; }
   }
-  if (ok) { await refresh(); toast(`Uploaded ${ok} files`); }
+  if (ok) { selectedReportNames=[...new Set([...selectedReportNames,...files.map(f=>f.name)])];await refresh(); toast(`Uploaded ${ok} files`); }
 }
 
 /* ---------- share view (URL hash) ---------- */
 function viewState() {
   const f = {}; for (const d of FILTER_DIMS) if (S.F[d].size) f[d] = [...S.F[d]];
-  return {p: S.page, f, from: S.F.from, to: S.F.to, st: S.F.state, q: S.F.q, snap: S.snapshot};
+  return {p: S.page, f, from: S.F.from, to: S.F.to, st: S.F.state, q: S.F.q, snap: S.snapshot, countMode: $('groupCountMode').value, levelSource: $('overviewLevelSource').value};
 }
 function applyView(v) {
   if (!v) return;
   for (const d of FILTER_DIMS) S.F[d] = new Set((v.f && v.f[d]) || []);
   Object.assign(S.F, {from: v.from || '', to: v.to || '', state: v.st || 'all', q: v.q || ''}); S.snapshot = v.snap || 'latest';
+  if (v.countMode) $('groupCountMode').value=v.countMode; if(v.levelSource) $('overviewLevelSource').value=v.levelSource;
   if (v.p && PAGES[v.p]) S.page = v.p;
 }
 function readHash() { try { const m = /#v=(.+)$/.exec(location.hash); return m ? JSON.parse(decodeURIComponent(escape(atob(m[1])))) : null; } catch { return null; } }
@@ -1081,7 +1213,7 @@ function initControls() {
   $('addLevel').addEventListener('click',()=>addLevelRow());
   $('clearLevels').addEventListener('click',()=>{$('levelRows').replaceChildren();$('levelMessage').textContent='Click Save to confirm clearing all levels.'});
   $('saveLevels').addEventListener('click',()=>saveLevels().catch(e=>{$('levelMessage').textContent=e.message}));
-  for (const d of FILTER_DIMS) MS[d] = new MultiSelect($('msHost'), DIMS[d], S.F[d], () => { syncFilters(); update(); });
+  for (const d of FILTER_DIMS.filter(d=>d!=='gridLevel')) MS[d] = new MultiSelect($('msHost'), DIMS[d], S.F[d], () => { syncFilters(); update(); });
   cmpDatesMS = new MultiSelect($('cmpDatesHost'), 'Comparison Dates (Multi-select)', S.cmp.dates, () => renderPage('compare'));
   cmpTestsMS = new MultiSelect($('cmpTestsHost'), 'Clash Tests (Multi-select)', S.cmp.tests, () => renderPage('compare'));
   document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => showPage(b.dataset.page)));
@@ -1090,6 +1222,8 @@ function initControls() {
     S.cmp.mode = b.dataset.v; document.querySelectorAll('#cmpMode button').forEach(x => x.classList.toggle('on', x === b)); renderPage('compare'); }));
   let qt; $('q').addEventListener('input', e => { clearTimeout(qt); qt = setTimeout(() => { S.F.q = e.target.value.trim().toLowerCase(); syncFilters(); update(); }, 250); });
   for (const id of ['from', 'to']) $(id).addEventListener('change', e => { S.F[id] = e.target.value; syncFilters(); update(); });
+  $('groupCountMode').addEventListener('change',()=>{const raw=filteredRaw();$('groupCountInfo').textContent=$('groupCountMode').value==='groups'?`${raw.length.toLocaleString()} results represented by ${collapseGroups(raw).length.toLocaleString()} grouped/ungrouped issues.`:'Each clash result counts as one.';update();});
+  $('overviewLevelSource').addEventListener('change',()=>renderPage('overview'));
   $('snapshot').addEventListener('change', e => { S.snapshot = e.target.value; update(); });
   $('resetAll').addEventListener('click', resetAll);
   $('refresh').addEventListener('click', () => refresh(false).then(() => toast('Data refreshed')));
@@ -1108,6 +1242,9 @@ function initControls() {
   for (const id of ['bX', 'bS', 'bM', 'bT', 'bTop', 'bSort', 'bScope', 'bLabels']) $(id).addEventListener('change', () => renderPage('builder'));
   $('bExport').addEventListener('click', () => downloadCsv('pivot_' + $('bX').value + '.csv', builderPivot.heads, builderPivot.rows));
   $('dtSize').addEventListener('change', () => { S.dt.page = 0; pageDetails(); });
+  const goToDetailPage = () => {const n=Number($('dtJump').value);const rows=sortedDetails();const max=Math.max(1,Math.ceil(rows.length / +$('dtSize').value));if(!Number.isFinite(n)||!Number.isInteger(n)||n<1||n>max){$('dtJump').value=String(S.dt.page+1);toast('Enter a page from 1 to '+max);return;}S.dt.page=n-1;pageDetails();};
+  $('dtGo').addEventListener('click',goToDetailPage);
+  $('dtJump').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();goToDetailPage();}});
   $('dtPrev').addEventListener('click', () => { S.dt.page = Math.max(0, S.dt.page - 1); pageDetails(); });
   $('dtNext').addEventListener('click', () => { S.dt.page++; pageDetails(); });
   let timer; $('autoRefresh').addEventListener('change', e => { clearInterval(timer); if (e.target.checked) { timer = setInterval(() => refresh(true), 60000); toast('Auto-refresh enabled (checks every 60 seconds)'); } });
@@ -1117,6 +1254,31 @@ if (typeof echarts === 'undefined') { document.body.insertAdjacentHTML('afterbeg
 initControls();
 applyView(readHash());
 showPage(S.page);
-refresh().then(() => showPage(S.page));
+showProjectChooser();
 window.__clashBI = S; // for troubleshooting in the browser console
+
+/* REPORT_CHOOSER_FIX_2026: initialize after DOM is ready, avoid relying on string-matched old handlers. */
+(function bindReportChooserFix(){
+  const get=id=>document.getElementById(id);
+  const bind=(id,handler)=>{const el=get(id);if(!el)throw Error('Missing control '+id);el.addEventListener('click',handler);};
+  bind('reportSelectAll',()=>get('reportChooserList').querySelectorAll('input[type=checkbox]').forEach(x=>x.checked=true));
+  bind('reportSelectNone',()=>get('reportChooserList').querySelectorAll('input[type=checkbox]').forEach(x=>x.checked=false));
+  bind('reportReloadList',()=>showReportChooser());
+  bind('reportLoadSelected',async()=>{
+    const chosen=[...get('reportChooserList').querySelectorAll('input[type=checkbox]:checked')].map(x=>x.value);
+    const msg=get('reportChooserStatus');
+    if(!chosen.length){msg.textContent='Please select at least one report.';return;}
+    const btn=get('reportLoadSelected');btn.disabled=true;msg.textContent='Preparing '+chosen.length+' selected report(s)...';
+    try{
+      selectedReportNames=chosen;
+      get('reportChooser').hidden=true;
+      await refresh(false);
+    }catch(e){get('reportChooser').hidden=false;msg.textContent='Unable to load reports: '+e.message;console.error(e);}
+    finally{btn.disabled=false;}
+  });
+  const choose=get('chooseReports');if(choose)choose.addEventListener('click',()=>showReportChooser());
+  get('changeProject').addEventListener('click',showProjectChooser);
+  get('projectBack').addEventListener('click',()=>{get('reportChooser').hidden=true;showProjectChooser();});
+  // Show the chooser at startup even if the old startup hook was not matched.
+})();
 })();

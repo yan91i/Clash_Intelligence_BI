@@ -11,7 +11,7 @@ Dependencies: Python 3.8+, openpyxl (python -m pip install openpyxl)
 """
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
-from urllib.parse import urlparse, unquote
+from urllib.parse import urlparse, unquote, parse_qs
 from xml.etree import ElementTree as ET
 import csv, io, json, re, os, sys, socket, datetime, threading, math
 
@@ -23,7 +23,7 @@ except ImportError:  # XLSX support is optional; CSV/XML still work
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "clash_data"
 DATA.mkdir(exist_ok=True)
-MAX_BYTES = 60 * 1024 * 1024
+MAX_BYTES = 200 * 1024 * 1024
 LEVEL_CONFIG = ROOT / "level_config.json"
 EXTS = (".csv", ".xlsx", ".xml")
 _cache = {}
@@ -157,6 +157,8 @@ def parse_xml(blob):
                 "Status": res.get("status", "") or (res.findtext("resultstatus") or "Unknown"),
                 "Clash Test": title,
                 "Group Name": group.get("name", "") if group is not None else "",
+                "Group GUID": group.get("guid", "") if group is not None else "",
+                "Ungroup GUID": res.get("guid", "") if group is None else "",
                 "Distance": res.get("distance", ""),
                 "Grid Location": grid,
                 "Level": level,
@@ -187,22 +189,37 @@ def parse(blob, name):
 
 def load_report(path):
     st = path.stat()
-    key = (path.name, st.st_mtime, st.st_size)
+    key = (str(path.resolve()), st.st_mtime, st.st_size)
     with _lock:
         if key in _cache:
             return _cache[key]
     if st.st_size > MAX_BYTES:
-        raise ValueError("File over 60 MB")
+        raise ValueError("File over 200 MB")
     rows = parse(path.read_bytes(), path.name)
     rep = {"file": path.name, "date": date_of(path.name), "format": path.suffix[1:].upper(),
            "modified": datetime.datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds"),
-           "count": len(rows), "rows": rows}
+           "count": len(rows), "project": path.parent.name if path.parent != DATA else "(Root Reports)", "rows": rows}
     with _lock:
-        for k in [k for k in _cache if k[0] == path.name]:
+        for k in [k for k in _cache if k[0] == str(path.resolve())]:
             del _cache[k]
         _cache[key] = rep
     return rep
 
+
+def project_dirs():
+    return {p.name:p for p in DATA.iterdir() if p.is_dir() and not p.is_symlink() and not p.name.startswith('.')}
+
+def project_path(name):
+    if name == "(Root Reports)":
+        return DATA
+    dirs = project_dirs()
+    if name not in dirs:
+        raise ValueError("Invalid project")
+    return dirs[name]
+
+def project_files(name):
+    folder = project_path(name)
+    return sorted(f for f in folder.iterdir() if f.is_file() and not f.is_symlink() and f.suffix.lower() in EXTS and not f.name.startswith("~$"))
 
 class Handler(SimpleHTTPRequestHandler):
     def log_message(self, fmt, *args):
@@ -228,6 +245,48 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({"levels": levels})
             except Exception as e:
                 return self.send_json({"error": str(e)}, 500)
+        if path == "/api/projects":
+            projects = [{"name":name,"files":len(project_files(name))} for name in sorted(project_dirs())]
+            if project_files("(Root Reports)"):
+                projects.insert(0,{"name":"(Root Reports)","files":len(project_files("(Root Reports)"))})
+            return self.send_json({"projects":projects})
+        if path == "/api/report-files":
+            try:
+                project = parse_qs(urlparse(self.path).query).get("project",[""])[0]
+                files = [{"name":f.name,"bytes":f.stat().st_size,"date":date_of(f.name)} for f in project_files(project)]
+                return self.send_json({"files":files,"project":project})
+            except ValueError as e:
+                return self.send_json({"error":str(e)},400)
+        if path == "/api/reports/stream":
+            query = parse_qs(urlparse(self.path).query)
+            try:
+                files = project_files(query.get("project",[""])[0])
+            except ValueError as e:
+                return self.send_json({"error":str(e)},400)
+            requested = set(query.get("file", []))
+            files = [f for f in files if f.name in requested]
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache, no-transform")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            def emit(event):
+                payload = (json.dumps(event, ensure_ascii=False, default=str) + "\n").encode("utf-8")
+                self.wfile.write(payload)
+                self.wfile.flush()
+            try:
+                emit({"type":"start", "total":len(files)})
+                for i, f in enumerate(files):
+                    emit({"type":"progress", "stage":"parsing", "index":i, "total":len(files), "file":f.name})
+                    try:
+                        rep = load_report(f)
+                        emit({"type":"report", "index":i+1, "total":len(files), "report":rep})
+                    except Exception as e:
+                        emit({"type":"error", "index":i+1, "total":len(files), "file":f.name, "error":str(e)})
+                emit({"type":"complete", "total":len(files)})
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
         if path == "/api/reports":
             reports, errors = [], []
             for f in sorted(DATA.iterdir()):
@@ -280,14 +339,16 @@ class Handler(SimpleHTTPRequestHandler):
                 raise ValueError("Only .csv / .xlsx / .xml files are accepted")
             size = int(self.headers.get("Content-Length", "0"))
             if size < 1 or size > MAX_BYTES:
-                raise ValueError("File must be between 1 byte and 60 MB")
+                raise ValueError("File must be between 1 byte and 200 MB")
             blob = self.rfile.read(size)
             rows = parse(blob, name)
             if not rows:
                 raise ValueError("No clash records found in file")
-            tmp = DATA / (name + ".uploading")
+            project = self.headers.get("X-Project", "")
+            folder = project_path(project)
+            tmp = folder / (name + ".uploading")
             tmp.write_bytes(blob)
-            tmp.replace(DATA / name)
+            tmp.replace(folder / name)
             return self.send_json({"file": name, "date": date_of(name), "count": len(rows),
                                    "warning": "" if date_of(name) != "Undated" else "File name has no YYYYMMDD date"})
         except Exception as e:
