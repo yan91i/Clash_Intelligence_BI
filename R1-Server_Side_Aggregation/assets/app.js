@@ -45,7 +45,9 @@ function mapFields(rows) {
 const STATUS_MAP = {new:'New',active:'Active',reviewed:'Reviewed',approved:'Approved',resolved:'Resolved',
   '\u65b0\u5efa':'New','\u6d3b\u52a8':'Active','\u5df2\u5ba1\u9605':'Reviewed','\u5df2\u6838\u51c6':'Approved','\u5df2\u89e3\u51b3':'Resolved'};
 function normStatus(s) { s = esc(s).trim(); if (!s) return 'Unknown'; return STATUS_MAP[s.toLowerCase()] || s.charAt(0).toUpperCase() + s.slice(1); }
-const isClosed = s => s === 'Resolved' || s === 'Approved' || /closed|resolved|approved|\u5173\u95ed|\u89e3\u51b3|\u6838\u51c6/i.test(s);
+const isOpen = s => s === 'New' || s === 'Active';
+const isClosed = s => s === 'Resolved';
+// Reviewed, Approved and any other status are Omitted: neither Open nor Closed.
 function splitTest(t) {
   // Exact " vs " delimiter (case-insensitive), retaining the full original test name.
   const m = /^(.+?)\s+vs\s+(.+?)(?:\s+\([A-Za-z]\))?$/i.exec(String(t || '').trim());
@@ -120,34 +122,71 @@ async function saveLevels() {
   configuredLevels=data.levels;assignLevels();drawLevelEditor();syncFilters();update();
   $('levelMessage').textContent='Saved. Shared with all LAN users.';
 }
+/* Compact columns from the server (v3): dictionary-encoded strings + numeric arrays.
+   Heavy text (Clash Name / ID / Item 1 / Item 2 / Grid) is fetched on demand via api/details. */
+const ROW_CODE = 4194304; // r.code = reportIndex * ROW_CODE + rowIndex (unique per loaded row)
 function normalize(reports) {
   const out = [];
-  for (const rep of reports) {
-    const m = mapFields(rep.rows || []); rep.mapping = m;
-    const g = (r, f) => m[f] ? esc(r[m[f]]).trim() : '';
-    for (const r of rep.rows || []) {
-      const test = g(r, 'test') || 'Unknown';
-      const [a, b] = splitTest(test);
-      const d1 = a !== 'Unknown' ? disciplineFromSide(a) : (g(r,'d1') || 'Unknown');
-      const d2 = b !== 'Unknown' ? disciplineFromSide(b) : (g(r,'d2') || 'Unknown');
-      const id = g(r, 'id'), name = g(r, 'name') || id || '(no name)';
-      const dist = num(g(r, 'dist'));
-      let zone = g(r, 'zone');
-      if (!zone) { const gl = g(r, 'grid'); zone = gl.includes(':') ? gl.split(':').pop().trim() : ''; }
-      const groupGuid = g(r, 'groupGuid'), ungroupGuid = g(r, 'ungroupGuid');
-      out.push({groupGuid, ungroupGuid, date: rep.date, file: rep.file, id, name, key: id || (test + '|' + name), status: normStatus(g(r, 'status')),
-        test, d1, d2, prefix1: prefixOf(d1), prefix2: prefixOf(d2), pair: d1 + ' × ' + d2, zone: zone || 'Unknown', group: g(r, 'group') || '(Ungrouped)', grid: g(r, 'grid'), gridLevel: g(r,'grid') ? (g(r,'grid').includes(':') ? g(r,'grid').split(':').pop().trim() : g(r,'grid')) : 'Unknown',
-        item1: g(r, 'item1'), item2: g(r, 'item2'), x: num(g(r, 'x')), y: num(g(r, 'y')), z: num(g(r, 'z')),
-        dist, severity: severity(dist), assigned: g(r, 'assigned')});
+  reports.forEach((rep, fi) => {
+    const c = rep.compact; if (!c) return;
+    const D = c.dict, C = c.code, N = c.num, n = C.key.length;
+    const split = D.test.map(t => splitTest(t));
+    const statusN = D.status.map(normStatus);
+    const afterColon = D.grid.map(gl => gl.includes(':') ? gl.split(':').pop().trim() : '');
+    const gridLevelOf = D.grid.map((gl, k) => gl ? (afterColon[k] || gl) : 'Unknown');
+    for (let i = 0; i < n; i++) {
+      const ti = C.test[i], test = D.test[ti], [a, b] = split[ti];
+      const d1 = a !== 'Unknown' ? disciplineFromSide(a) : (D.d1[C.d1[i]] || 'Unknown');
+      const d2 = b !== 'Unknown' ? disciplineFromSide(b) : (D.d2[C.d2[i]] || 'Unknown');
+      const key = D.key[C.key[i]], ug = C.ungroupGuid[i] === -1 ? key : D.ungroupGuid[C.ungroupGuid[i]];
+      const dist = N.dist[i], gi = C.grid[i];
+      const zone = D.zone[C.zone[i]] || afterColon[gi];
+      out.push({fi, ri: i, code: fi * ROW_CODE + i, groupGuid: D.groupGuid[C.groupGuid[i]], ungroupGuid: ug,
+        date: rep.date, file: rep.file, key, status: statusN[C.status[i]], test, d1, d2,
+        prefix1: prefixOf(d1), prefix2: prefixOf(d2), pair: d1 + ' × ' + d2, zone: zone || 'Unknown',
+        group: D.group[C.group[i]] || '(Ungrouped)', gridLevel: gridLevelOf[gi],
+        x: N.x[i], y: N.y[i], z: N.z[i], dist, severity: severity(dist)});
     }
-  }
-  for (const r of out) { r.closed = isClosed(r.status); r.levelZ = levelFromZ(r.z); }
+  });
+  for (const r of out) { r.open = isOpen(r.status); r.closed = isClosed(r.status); r.omitted = !r.open && !r.closed; r.levelZ = levelFromZ(r.z); }
   return out;
 }
 
+/* ---------- on-demand detail text (server keeps it; only visible rows are fetched) ---------- */
+const DETAIL_KEYS = new Set(['id', 'name', 'item1', 'item2', 'grid', 'assigned']);
+const detailCache = new Map(); // r.code -> {id, name, item1, item2, grid, assigned}
+async function requestDetails(rows) {
+  const res = await fetch('api/details', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({project: selectedProject, refs: rows.map(r => [r.file, r.ri])})});
+  const js = await res.json(); if (!res.ok) throw new Error(js.error || 'HTTP ' + res.status);
+  return js.rows;
+}
+async function fetchDetails(rows) {
+  const need = rows.filter(r => !detailCache.has(r.code));
+  for (let i = 0; i < need.length; i += 5000) {
+    const chunk = need.slice(i, i + 5000), got = await requestDetails(chunk);
+    got.forEach((d, k) => detailCache.set(chunk[k].code, d || {}));
+  }
+}
+const cell = (r, k) => DETAIL_KEYS.has(k) ? (detailCache.has(r.code) ? (detailCache.get(r.code)[k] ?? '') : '…') : (r[k] ?? '');
+
+let searchToken = 0;
+async function runSearch(q) {
+  const tok = ++searchToken;
+  if (!q) { S.qHits = null; S.F.q = ''; syncFilters(); update(); return; }
+  try {
+    const res = await fetch('api/search', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({project: selectedProject, files: S.reports.map(r => r.file), q})});
+    const js = await res.json(); if (!res.ok) throw new Error(js.error || 'HTTP ' + res.status);
+    if (tok !== searchToken) return; // a newer keyword was typed meanwhile
+    const hits = new Set();
+    S.reports.forEach((rep, fi) => (js.hits[rep.file] || []).forEach(i => hits.add(fi * ROW_CODE + i)));
+    S.qHits = hits; S.F.q = q; syncFilters(); update();
+  } catch (e) { toast('Search failed: ' + e.message); }
+}
 /* ---------- state ---------- */
 const S = {reports: [], records: [], cur: [], page: 'overview', snapshot: 'latest', printing: false, sig: '',
-  F: {date:new Set(), file:new Set(), test:new Set(), status:new Set(), d1:new Set(), d2:new Set(), zone:new Set(), gridLevel:new Set(), levelZ:new Set(), group:new Set(),
+  F: {date:new Set(), file:new Set(), test:new Set(), status:new Set(['New','Active','Resolved']), d1:new Set(), d2:new Set(), zone:new Set(), gridLevel:new Set(), levelZ:new Set(), group:new Set(),
       from:'', to:'', state:'all', q:''},
   cmp: {dates:new Set(), tests:new Set(), mode:'line'}, dt: {page:0, sortKey:'date', sortDir:-1}, dirty: new Set()};
 
@@ -158,11 +197,10 @@ function pass(r, except = []) {
     if (F.from && (r.date === 'Undated' || r.date < F.from)) return false;
     if (F.to && (r.date === 'Undated' || r.date > F.to)) return false;
   }
-  if (F.state === 'open' && r.closed) return false;
+  if (F.state === 'open' && !r.open) return false;
   if (F.state === 'closed' && !r.closed) return false;
   if (F.q) {
-    const q = F.q;
-    if (![r.name, r.id, r.test, r.item1, r.item2, r.grid, r.group, r.file].some(v => v && v.toLowerCase().includes(q))) return false;
+    if (!S.qHits || !S.qHits.has(r.code)) return false; // hits computed server-side (name, id, items, grid, group, test, file)
   }
   return true;
 }
@@ -361,8 +399,9 @@ function renderKpis(host, list) {
 function updateKpis() {
   const R = S.cur, ds = datesOf(R), L = ds[ds.length - 1], P = ds[ds.length - 2];
   const LR = R.filter(r => r.date === L), PR = P ? R.filter(r => r.date === P) : [];
-  const lo = LR.filter(r => !r.closed).length, po = PR.filter(r => !r.closed).length;
-  const rate = pct(LR.length - lo, LR.length), prate = pct(PR.length - po, PR.length);
+  const lo = LR.filter(r => r.open).length, po = PR.filter(r => r.open).length;
+  const lc = LR.filter(r => r.closed).length, pc = PR.filter(r => r.closed).length;
+  const rate = pct(lc, lo + lc), prate = pct(pc, po + pc);
   const kL = keySet(R, L), kP = P ? keySet(R, P) : new Set();
   const nNew = P ? [...kL].filter(k => !kP.has(k)).length : null, nGone = P ? [...kP].filter(k => !kL.has(k)).length : null;
   renderKpis($('kpis'), [
@@ -391,7 +430,7 @@ function pageOverview() {
       data: sts.map(s => ({name: s, value: st.get(s), itemStyle: {color: statusColor(s)}, selected: S.F.status.has(s)})), selectedMode: 'multiple'}]
   }, {click: p => crossFilter('status', p.name, ctrl(p))});
 
-  const closed = SR.filter(r => r.closed).length, rate = pct(closed, SR.length);
+  const closed = SR.filter(r => r.closed).length, rate = pct(closed, closed + SR.filter(r => r.open).length);
   draw('ovGauge', {series: [{type: 'gauge', startAngle: 210, endAngle: -30, min: 0, max: 100, radius: '88%', center: ['50%', '58%'],
     progress: {show: true, width: 16, roundCap: true, itemStyle: {color: {type: 'linear', x: 0, y: 0, x2: 1, y2: 0, colorStops: [{offset: 0, color: '#f59e0b'}, {offset: 1, color: '#22c55e'}]}}},
     axisLine: {lineStyle: {width: 16, color: [[1, '#e2e8f0']]}, roundCap: true}, pointer: {show: false}, axisTick: {show: false}, splitLine: {show: false},
@@ -417,7 +456,7 @@ function pageOverview() {
       emphasis: {focus: 'series'}, blur: {itemStyle: {opacity: .2}}, data: tests.map(t => byTS.get(t + '\u0001' + s) || 0)}))
   }, {click: p => crossFilter('test', p.name, ctrl(p))});
 
-  const ds = datesOf(R), tot = countBy(R, 'date'), op = countBy(R.filter(r => !r.closed), 'date');
+  const ds = datesOf(R), tot = countBy(R, 'date'), op = countBy(R.filter(r => r.open), 'date');
   const snapD = S.snapshot === 'latest' ? ds[ds.length - 1] : S.snapshot;
   draw('ovTrend', {tooltip: {trigger: 'axis'}, legend: legend(), grid: grid({top: 34}),
     xAxis: {type: 'category', data: ds, boundaryGap: false, axisLabel: {fontSize: 10}}, yAxis: {type: 'value', splitLine: {lineStyle: {type: 'dashed'}}},
@@ -441,7 +480,7 @@ function pageOverview() {
         {colorSaturation: [0.35, 0.6], itemStyle: {borderColorSaturation: 0.65, gapWidth: 2, borderWidth: 2}}]}]});
 
   const levelSource = $('overviewLevelSource').value;
-  const levelValue = r => levelSource === 'z' ? r.levelZ : (r.grid ? (r.grid.includes(':') ? r.grid.split(':').pop().trim() : r.grid) : 'Unknown');
+  const levelValue = r => levelSource === 'z' ? r.levelZ : r.gridLevel;
   const zz = sortedEntries(countBy(SR, levelValue)).slice(0, 20);
   draw('ovZone', {tooltip: {trigger: 'axis', axisPointer: {type: 'shadow'}}, grid: grid({top: 30, right: 36}),
     xAxis: {type: 'value', splitLine: {lineStyle: {type: 'dashed'}}}, yAxis: {type: 'category', inverse: true, data: zz.map(e => e[0]), axisLabel: axisLabel(100)},
@@ -455,7 +494,7 @@ function pageOverview() {
 function pageTrend() {
   const R = S.cur, ds = datesOf(R);
   if (!ds.length) { ['trTotal','trStatus','trDelta','trTests','trRiver'].forEach(id => empty(id)); table('trTable', ['Date'], []); return; }
-  const tot = countBy(R, 'date'), op = countBy(R.filter(r => !r.closed), 'date'), cl = countBy(R.filter(r => r.closed), 'date');
+  const tot = countBy(R, 'date'), op = countBy(R.filter(r => r.open), 'date'), cl = countBy(R.filter(r => r.closed), 'date');
   const zoom = ds.length > 10 ? [{type: 'slider', bottom: 4, height: 16}, {type: 'inside'}] : [{type: 'inside'}];
   draw('trTotal', {tooltip: {trigger: 'axis', axisPointer: {type: 'cross'}}, legend: legend(), grid: grid({right: 56, bottom: ds.length > 10 ? 30 : 12}),
     toolbox: toolbox({magicType: {type: ['line', 'bar'], title: {line: 'Line', bar: 'Bar'}}, dataZoom: {title: {zoom: 'ZoneZoom', back: 'Reset Zoom'}}}),
@@ -496,9 +535,9 @@ function pageTrend() {
       data: topTests.flatMap(t => rds.map(d => [d, byTD.get(t + '\u0001' + d) || 0, t]))}]});
 
   const rows = ds.map((d, i) => {
-    const DR = R.filter(r => r.date === d), o = DR.filter(r => !r.closed).length, prev = i ? (tot.get(ds[i - 1]) || 0) : null;
+    const DR = R.filter(r => r.date === d), o = DR.filter(r => r.open).length, prev = i ? (tot.get(ds[i - 1]) || 0) : null;
     const kNow = keySet(R, d), kPrev = i ? keySet(R, ds[i - 1]) : null;
-    return [d, uniq(DR.map(r => r.file)).join(', '), DR.length, kNow.size, o, DR.length - o, fmt(pct(DR.length - o, DR.length)) + '%',
+    return [d, uniq(DR.map(r => r.file)).join(', '), DR.length, kNow.size, o, DR.filter(r => r.closed).length, fmt(pct(DR.filter(r => r.closed).length, o + DR.filter(r => r.closed).length)) + '%',
       prev == null ? '—' : {delta: DR.length - prev}, prev ? {delta: +pct(DR.length - prev, prev).toFixed(1), suffix: '%'} : '—',
       kPrev ? [...kNow].filter(k => !kPrev.has(k)).length : '—', kPrev ? [...kPrev].filter(k => !kNow.has(k)).length : '—'];
   });
@@ -517,7 +556,7 @@ function pageCompare() {
   let tests = S.cmp.tests.size ? allTests.filter(t => S.cmp.tests.has(t)) : allTests;
   const metric = $('cmpMetric').value, mode = S.cmp.mode, axis = $('cmpAxis').value, labels = $('cmpLabels').checked;
   const R = B.filter(r => dates.includes(r.date) && tests.includes(r.test));
-  const cnt = countBy(R, r => r.test + '\u0001' + r.date), opn = countBy(R.filter(r => !r.closed), r => r.test + '\u0001' + r.date), dayTot = countBy(R, 'date');
+  const cnt = countBy(R, r => r.test + '\u0001' + r.date), opn = countBy(R.filter(r => r.open), r => r.test + '\u0001' + r.date), dayTot = countBy(R, 'date');
   const val = (t, d) => metric === 'open' ? (opn.get(t + '\u0001' + d) || 0) : metric === 'share' ? +pct(cnt.get(t + '\u0001' + d) || 0, dayTot.get(d) || 0).toFixed(1) : (cnt.get(t + '\u0001' + d) || 0);
   const first = dates[0], last = dates[dates.length - 1];
   const sortBy = $('cmpSort').value;
@@ -700,7 +739,7 @@ function pageMatrix() {
       links: [...edges].map(([k, v]) => { const [s, t] = k.split('\u0001'); return {source: s, target: t, value: v, lineStyle: {width: 1 + 11 * v / mxE}}; }),
       lineStyle: {color: 'source', curveness: .3, opacity: .55}}]});
 
-  const pairs = [...countBy(SR, 'pair')].map(([p, n]) => { const o = SR.filter(r => r.pair === p && !r.closed).length; return {p, n, o, rate: +pct(o, n).toFixed(1)}; });
+  const pairs = [...countBy(SR, 'pair')].map(([p, n]) => { const o = SR.filter(r => r.pair === p && r.open).length; return {p, n, o, rate: +pct(o, n).toFixed(1)}; });
   const avgN = sum(pairs.map(x => x.n)) / pairs.length, avgR = pct(sum(pairs.map(x => x.o)), sum(pairs.map(x => x.n)));
   const mxO = Math.max(1, ...pairs.map(x => x.o)), top8 = new Set([...pairs].sort((a, b) => b.o - a.o).slice(0, 8).map(x => x.p));
   draw('mxQuad', {tooltip: {formatter: p => `${p.data.name}<br>Clash <b>${fmt(p.data.value[0])}</b> · OpenRate <b>${p.data.value[1]}%</b><br>Open ${fmt(p.data.value[2])}`},
@@ -742,7 +781,7 @@ function buildTree(R, levels, top, valFn) {
 function pageHier() {
   const SR = snapRecords(S.cur);
   const levels = ['hL1', 'hL2', 'hL3'].map(id => $(id).value).filter(Boolean).filter((v, i, a) => a.indexOf(v) === i);
-  const top = +$('hTop').value, valFn = $('hMetric').value === 'open' ? (r => r.closed ? 0 : 1) : (() => 1);
+  const top = +$('hTop').value, valFn = $('hMetric').value === 'open' ? (r => r.open ? 1 : 0) : (() => 1);
   const tree = buildTree(SR, levels, top, valFn);
   if (!tree.length) { ['hSun', 'hTree'].forEach(id => empty(id)); return; }
   const path = p => (p.treePathInfo || []).slice(1).map(x => x.name).join(' › ');
@@ -783,9 +822,11 @@ function plot3d(id, traces, layout) {
       const index=point.customdata;
       const r=Number.isInteger(index)?spatial3dRows[index]:null;
       if(!r)return;
-      $('spSelInfo').textContent=`Selected: ${r.name||r.id||'Clash'} · ${r.test} · Z ${r.z}`;
-      table('spTable',['Detection Date','Clash Test','Clash Name','Status','Zone','X','Y','Z','Clash ID'],
-        [[r.date,r.test,r.name,r.status,r.zone,r.x,r.y,r.z,r.id]]);
+      const show=()=>{const d=detailCache.get(r.code)||{};
+        $('spSelInfo').textContent=`Selected: ${d.name||d.id||'Clash'} · ${r.test} · Z ${r.z}`;
+        table('spTable',['Detection Date','Clash Test','Clash Name','Status','Zone','X','Y','Z','Clash ID'],
+          [[r.date,r.test,d.name??'…',r.status,r.zone,r.x,r.y,r.z,d.id??'…']]);};
+      show(); if(!detailCache.has(r.code)) fetchDetails([r]).then(show).catch(e=>toast('Unable to load clash details: '+e.message));
     });
   }).catch(e=>{console.error('3D render error',id,e);el.textContent='Unable to render 3D chart: '+e.message;});
 }
@@ -798,18 +839,26 @@ function spatialEmpty(text) {
   }
   table('spTable',['Information'],[[text]]);
 }
+const MAX_3D_POINTS = 30000; // WebGL point budget per 3D chart; hotspots always use every point
+function sampleIndices(n, max) {
+  if (n <= max) return Array.from({length: n}, (_, i) => i);
+  const step = n / max, out = new Array(max);
+  for (let k = 0; k < max; k++) out[k] = Math.floor(k * step); // even stride keeps status/space proportions
+  return out;
+}
 function pageSpatial() {
   const SR=snapRecords(S.cur);
   const points=SR.filter(r=>Number.isFinite(r.x)&&Number.isFinite(r.y)&&Number.isFinite(r.z));
   if(!points.length) {spatialEmpty('No valid X / Y / Z coordinates in the selected clash results.');return;}
   for(const id of spatial3dIds){const el=$(id);el.style.display='block';el.style.color='';}
   spatial3dRows=points;
+  const shown=sampleIndices(points.length,MAX_3D_POINTS), sampled=shown.length<points.length;
   const statuses=orderStatus(uniq(points.map(r=>r.status)));
   const colors={New:'#ef4444',Active:'#f59e0b',Resolved:'#22c55e',Reviewed:'#3b82f6',Approved:'#8b5cf6'};
-  const hover=r=>`${r.name||r.id||'Clash'}<br>${r.test}<br>Status: ${r.status}<br>Zone: ${r.zone}<br>X: ${r.x}<br>Y: ${r.y}<br>Z: ${r.z}`;
-  // 1. True 3D point cloud; each point retains its source row index.
+  const hover=r=>`${r.test}<br>Status: ${r.status}<br>Zone: ${r.zone}<br>X: ${r.x}<br>Y: ${r.y}<br>Z: ${r.z}<br><i>Click for clash name / ID</i>`;
+  // 1. 3D point cloud (sampled for WebGL); customdata = index into the full point list.
   const cloud=statuses.map(status=>{
-    const idx=points.map((r,i)=>r.status===status?i:-1).filter(i=>i>=0);
+    const idx=shown.filter(i=>points[i].status===status);
     return {type:'scatter3d',mode:'markers',name:status,
       x:idx.map(i=>points[i].x),y:idx.map(i=>points[i].y),z:idx.map(i=>points[i].z),
       customdata:idx,text:idx.map(i=>hover(points[i])),hovertemplate:'%{text}<extra></extra>',
@@ -817,15 +866,15 @@ function pageSpatial() {
   });
   plot3d('spXY',cloud,{scene:{aspectmode:'data',camera:{eye:{x:1.7,y:1.4,z:.9}}}});
 
-  // 2. 3D spatial hotspot density. Bin X,Y,Z (not just X/Y), show each occupied voxel as a sized 3D marker.
-  const bounds=axis=>[Math.min(...points.map(r=>r[axis])),Math.max(...points.map(r=>r[axis]))];
-  const [xmin,xmax]=bounds('x'),[ymin,ymax]=bounds('y'),[zmin,zmax]=bounds('z');
+  // 2. 3D hotspot density from ALL points (voxel bins; no sampling).
+  let xmin=Infinity,xmax=-Infinity,ymin=Infinity,ymax=-Infinity,zmin=Infinity,zmax=-Infinity;
+  for(const r of points){if(r.x<xmin)xmin=r.x;if(r.x>xmax)xmax=r.x;if(r.y<ymin)ymin=r.y;if(r.y>ymax)ymax=r.y;if(r.z<zmin)zmin=r.z;if(r.z>zmax)zmax=r.z;}
   const NX=14,NY=14,NZ=9;
   const bin=(v,min,max,n)=>max===min?0:Math.min(n-1,Math.floor((v-min)/(max-min)*n));
   const bins=new Map();
-  points.forEach((r,i)=>{const a=bin(r.x,xmin,xmax,NX),b=bin(r.y,ymin,ymax,NY),c=bin(r.z,zmin,zmax,NZ),key=[a,b,c].join(',');
-    let cell=bins.get(key);if(!cell){cell={x:0,y:0,z:0,n:0,first:i};bins.set(key,cell)}cell.x+=r.x;cell.y+=r.y;cell.z+=r.z;cell.n++;});
-  const vox=[...bins.values()],mx=Math.max(...vox.map(v=>v.n));
+  points.forEach((r,i)=>{const key=bin(r.x,xmin,xmax,NX)*10000+bin(r.y,ymin,ymax,NY)*100+bin(r.z,zmin,zmax,NZ);
+    let c=bins.get(key);if(!c){c={x:0,y:0,z:0,n:0,first:i};bins.set(key,c)}c.x+=r.x;c.y+=r.y;c.z+=r.z;c.n++;});
+  const vox=[...bins.values()];let mx=1;for(const v of vox)if(v.n>mx)mx=v.n;
   plot3d('spHeat',[{type:'scatter3d',mode:'markers',name:'3D Density',showlegend:false,
     x:vox.map(v=>v.x/v.n),y:vox.map(v=>v.y/v.n),z:vox.map(v=>v.z/v.n),customdata:vox.map(v=>v.first),
     text:vox.map(v=>`${v.n} clashes in 3D spatial bin`),hovertemplate:'%{text}<br>X %{x:.2f}<br>Y %{y:.2f}<br>Z %{z:.2f}<extra></extra>',
@@ -833,15 +882,16 @@ function pageSpatial() {
       colorbar:{title:'Clashes',thickness:10,len:.65},line:{color:'#fff',width:.3}}}],
     {scene:{aspectmode:'data',camera:{eye:{x:1.3,y:1.5,z:1.2}}}});
 
-  // 3. True 3D elevation scatter: all X,Y,Z coordinates; color encodes Z.
-  const order=points.map((r,i)=>i).sort((a,b)=>points[a].z-points[b].z);
+  // 3. 3D elevation scatter (same sample); color encodes Z.
+  const order=[...shown].sort((a,b)=>points[a].z-points[b].z);
   plot3d('spXZ',[{type:'scatter3d',mode:'markers',name:'Elevation',showlegend:false,
     x:order.map(i=>points[i].x),y:order.map(i=>points[i].y),z:order.map(i=>points[i].z),customdata:order,
     text:order.map(i=>hover(points[i])),hovertemplate:'%{text}<extra></extra>',
     marker:{size:4.5,opacity:.85,color:order.map(i=>points[i].z),colorscale:'Viridis',showscale:true,
       colorbar:{title:'Z',thickness:10,len:.7},line:{width:.2,color:'#fff'}}}],
     {scene:{aspectmode:'data',camera:{eye:{x:1.8,y:.65,z:1.15}}}});
-  $('spSelInfo').textContent=`${fmt(points.length)} clashes with valid X, Y and Z. Orbit: drag · Zoom: wheel · Inspect: click point.`;
+  $('spSelInfo').textContent=`${fmt(points.length)} clashes with valid X, Y and Z`+
+    (sampled?` · point views show an even sample of ${fmt(shown.length)} (hotspots use all points)`:'')+'. Orbit: drag · Zoom: wheel · Inspect: click point.';
   table('spTable',['Information'],[['Click any 3D point to inspect its clash record. All three views respect the existing filters.']]);
 }
 
@@ -849,8 +899,8 @@ function pageSpatial() {
 let builderPivot = {heads: [], rows: []};
 function metricFn(m) {
   const mm = r => r.dist == null ? null : Math.abs(r.dist) * (Math.abs(r.dist) < 5 ? 1000 : 1);
-  return {count: rs => rs.length, unique: rs => new Set(rs.map(r => r.key)).size, open: rs => rs.filter(r => !r.closed).length,
-    closed: rs => rs.filter(r => r.closed).length, rate: rs => rs.length ? +pct(rs.filter(r => r.closed).length, rs.length).toFixed(1) : 0,
+  return {count: rs => rs.length, unique: rs => new Set(rs.map(r => r.key)).size, open: rs => rs.filter(r => r.open).length,
+    closed: rs => rs.filter(r => r.closed).length, rate: rs => { const c = rs.filter(r => r.closed).length, o = rs.filter(r => r.open).length; return c + o ? +pct(c, c + o).toFixed(1) : 0; },
     dist: rs => { const v = rs.map(mm).filter(x => x != null); return v.length ? +(sum(v) / v.length).toFixed(1) : 0; }}[m];
 }
 function pageBuilder() {
@@ -958,16 +1008,27 @@ function sortedDetails() {
   return [...S.cur].sort((a, b) => { const x = a[k], y = b[k]; if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1;
     return (typeof x === 'number' ? x - y : String(x).localeCompare(String(y), undefined, {numeric: true})) * d; });
 }
+let dtToken = 0;
+function renderDetailRows(slice) {
+  table('dtTable', DT_COLS.map(c => c[1]), slice.map(r => DT_COLS.map(([k]) => k === 'status' ? {badge: r.status} : cell(r, k))), {
+    num: [10], sortCol: DT_COLS.findIndex(c => c[0] === S.dt.sortKey), sortDir: S.dt.sortDir,
+    onSort: i => { const k = DT_COLS[i][0];
+      if (DETAIL_KEYS.has(k)) { toast('Sorting by this text column is not available for large datasets; use Keyword search instead.'); return; }
+      S.dt.sortDir = S.dt.sortKey === k ? -S.dt.sortDir : 1; S.dt.sortKey = k; S.dt.page = 0; pageDetails(); }});
+}
 function pageDetails() {
   const rows = sortedDetails(), size = S.printing ? 200 : +$('dtSize').value, pages = Math.max(1, Math.ceil(rows.length / size));
   S.dt.page = Math.min(S.dt.page, pages - 1);
   const slice = S.printing ? rows.slice(0, 200) : rows.slice(S.dt.page * size, (S.dt.page + 1) * size);
-  $('dtInfo').textContent = `Total ${fmt(rows.length)} records (affected byAllfilters)` + (S.printing && rows.length > 200 ? ', PDF includes first 200 clashes, export full data as CSV' : '');
+  $('dtInfo').textContent = `Total ${fmt(rows.length)} records (affected by all filters)` + (S.printing && rows.length > 200 ? ', PDF includes first 200 clashes, export full data as CSV' : '');
   $('dtPage').textContent = `${S.dt.page + 1} / ${pages}`;
   $('dtJump').max = String(pages); $('dtJump').value = String(S.dt.page + 1);
-  table('dtTable', DT_COLS.map(c => c[1]), slice.map(r => DT_COLS.map(([k]) => k === 'status' ? {badge: r.status} : (r[k] ?? ''))), {
-    num: [10], sortCol: DT_COLS.findIndex(c => c[0] === S.dt.sortKey), sortDir: S.dt.sortDir,
-    onSort: i => { const k = DT_COLS[i][0]; S.dt.sortDir = S.dt.sortKey === k ? -S.dt.sortDir : 1; S.dt.sortKey = k; S.dt.page = 0; pageDetails(); }});
+  renderDetailRows(slice);
+  if (slice.some(r => !detailCache.has(r.code))) {
+    const tok = ++dtToken;
+    fetchDetails(slice).then(() => { if (tok === dtToken) renderDetailRows(slice); })
+      .catch(e => toast('Unable to load clash details: ' + e.message));
+  }
 }
 
 /* ================= 10. Definitions ================= */
@@ -976,7 +1037,8 @@ function pageDefs() {
     ['Detection Date', 'Parsed from the filename (YYYYMMDD, e.g. 20250102.xml). Invalid or missing dates appear as Undated.'],
     ['Clash Record Count', 'Number of clash result rows in selected reports. The same clash may appear in multiple dates; accumulated counts are not deduplicated.'],
     ['Snapshot Scope', 'Overview, Discipline Matrix, Hierarchy Analysis, Spatial AnalysisDefault to the latest detection date; select any date or all dates in the snapshot selector. Trend and comparison views are date-specific.'],
-    ['Open / Closed', 'Resolved and Approved (including Closed) are considered closed; New, Active and Reviewed are open.'],
+    ['Open / Closed / Omitted', 'Open = New + Active. Closed = Resolved. Omitted = Reviewed and Approved: they are counted as neither Open nor Closed and are excluded by the default Status filter.'],
+    ['Resolution Rate', 'Closed / (Open + Closed) × 100%. Omitted results (Reviewed, Approved) are not in the numerator or denominator.'],
     ['New / Removed', 'Matches Clash IDs (GUIDs) between dates; falls back to Test + Clash Name when no ID exists. Regenerated GUIDs can inflate new/removed counts.'],
     ['Discipline Clash 1 / Clash 2', 'Uses explicit discipline fields where available; otherwise infers disciplines from the Test name (e.g. ARC VS STR).'],
     ['Zone / Level', 'Uses Zone / Level where available; XML reports derive level from Grid Location.'],
@@ -1016,7 +1078,7 @@ function showPage(p) {
 function syncFilters() {
   for (const d of FILTER_DIMS) {
     const c = countBy(filteredRaw([d]), d);
-    const vals = uniq(S.records.map(r => r[d]));
+    const vals = uniq([...S.records.map(r => r[d]), ...(d === 'status' ? ['New','Active','Resolved'] : [])]);
     vals.sort((a, b) => d === 'status' ? STATUS_ORDER.indexOf(a) - STATUS_ORDER.indexOf(b) : String(a).localeCompare(String(b), undefined, {numeric: true}));
     if (MS[d]) MS[d].setOptions(vals.map(v => ({v, c: c.get(v) || 0}))); 
   }
@@ -1043,6 +1105,7 @@ function syncSnapshot() {
 }
 function resetAll() {
   for (const d of FILTER_DIMS) S.F[d].clear();
+  S.F.status = new Set(['New','Active','Resolved']);
   Object.assign(S.F, {from: '', to: '', state: 'all', q: ''}); S.snapshot = 'latest';
   syncFilters(); update(); toast('All filters cleared');
 }
@@ -1120,7 +1183,7 @@ async function refresh(silent = false) {
     const sig=selectedProject+JSON.stringify(reports.map(r=>[r.file,r.modified,r.count]));
     if(silent&&sig===S.sig)return;
     const isNew=S.sig&&sig!==S.sig;S.sig=sig;
-    S.reports=reports;S.records=normalize(S.reports);await fetchLevels();
+    S.reports=reports;S.records=normalize(S.reports);detailCache.clear();S.qHits=null;await fetchLevels();
     S.reports.forEach(r=>{delete r.rows});
     const errs=errors.map(e=>`⚠ ${e.file}: ${e.error}`);
     const und=S.reports.filter(r=>r.date==='Undated').map(r=>`⚠ ${r.file}: Missing YYYYMMDD date in filename`);
@@ -1128,7 +1191,7 @@ async function refresh(silent = false) {
     $('brandTitle').textContent='◈ Clash Intelligence - '+selectedProject;
     $('dataInfo').textContent=`${S.reports.length} reports · ${fmt(S.records.length)} records · ${datesOf(S.records).length} detection dates · Updated at ${new Date().toLocaleTimeString()}`;
     if(!S.reports.length&&!errors.length)$('msg').textContent='No reports found in clash_data.';
-    syncFilters();update();if(isNew)toast('New data detected and loaded');
+    syncFilters();update();if(S.F.q)runSearch(S.F.q);if(isNew)toast('New data detected and loaded');
   }catch(e){$('msg').textContent='Unable to load data: '+e.message;
     loadingUpdate(done,total,'Loading failed',e.message);
     if(!silent){S.cur=[];updateKpis();renderPage(S.page)}
@@ -1167,10 +1230,20 @@ async function shareView() {
 }
 
 /* ---------- export ---------- */
-function exportCsv() {
-  const rows = sortedDetails();
-  downloadCsv('clash_filtered_' + new Date().toISOString().slice(0, 10) + '.csv', [...DT_COLS.map(c => c[1]), 'X', 'Y', 'Z', 'Closed'],
-    rows.map(r => [...DT_COLS.map(([k]) => r[k] ?? ''), r.x ?? '', r.y ?? '', r.z ?? '', r.closed ? 'Y' : 'N']));
+let exporting = false;
+async function exportCsv() {
+  if (exporting) return; exporting = true;
+  try {
+    const rows = sortedDetails(), out = [];
+    for (let i = 0; i < rows.length; i += 20000) {
+      toast(`Preparing CSV… ${fmt(Math.min(i + 20000, rows.length))} / ${fmt(rows.length)}`);
+      const chunk = rows.slice(i, i + 20000), got = await requestDetails(chunk);
+      chunk.forEach((r, k) => { const d = got[k] || {};
+        out.push([...DT_COLS.map(([c]) => DETAIL_KEYS.has(c) ? (d[c] ?? '') : (r[c] ?? '')), r.x ?? '', r.y ?? '', r.z ?? '', r.closed ? 'Y' : 'N']); });
+    }
+    downloadCsv('clash_filtered_' + new Date().toISOString().slice(0, 10) + '.csv', [...DT_COLS.map(c => c[1]), 'X', 'Y', 'Z', 'Closed'], out);
+  } catch (e) { toast('CSV export failed: ' + e.message); }
+  finally { exporting = false; }
 }
 function filterSummary() {
   const parts = [];
@@ -1192,6 +1265,7 @@ async function exportPdf() {
     `Active filters: ${filterSummary()}`, `Snapshot Scope: ${snapLabel(S.cur)}`, `This report includes all ${Object.keys(PAGES).length} analysis pages; the details page lists up to 200 records.`];
   cover.append(h, ...lines.map(t => { const p = document.createElement('p'); p.textContent = t; return p; }));
   document.querySelectorAll('.page').forEach(s => s.classList.add('on'));
+  try { await fetchDetails(sortedDetails().slice(0, 200)); } catch (e) { console.warn('PDF detail text unavailable', e); }
   await sleep(80);
   for (const p of Object.keys(PAGES)) renderPage(p);
   await sleep(60);
@@ -1220,7 +1294,7 @@ function initControls() {
   document.querySelectorAll('#stateSeg button').forEach(b => b.addEventListener('click', () => { S.F.state = b.dataset.v; syncFilters(); update(); }));
   document.querySelectorAll('#cmpMode button').forEach(b => b.addEventListener('click', () => {
     S.cmp.mode = b.dataset.v; document.querySelectorAll('#cmpMode button').forEach(x => x.classList.toggle('on', x === b)); renderPage('compare'); }));
-  let qt; $('q').addEventListener('input', e => { clearTimeout(qt); qt = setTimeout(() => { S.F.q = e.target.value.trim().toLowerCase(); syncFilters(); update(); }, 250); });
+  let qt; $('q').addEventListener('input', e => { clearTimeout(qt); qt = setTimeout(() => runSearch(e.target.value.trim().toLowerCase()), 350); });
   for (const id of ['from', 'to']) $(id).addEventListener('change', e => { S.F[id] = e.target.value; syncFilters(); update(); });
   $('groupCountMode').addEventListener('change',()=>{const raw=filteredRaw();$('groupCountInfo').textContent=$('groupCountMode').value==='groups'?`${raw.length.toLocaleString()} results represented by ${collapseGroups(raw).length.toLocaleString()} grouped/ungrouped issues.`:'Each clash result counts as one.';update();});
   $('overviewLevelSource').addEventListener('change',()=>renderPage('overview'));

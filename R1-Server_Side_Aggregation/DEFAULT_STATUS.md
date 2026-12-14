@@ -1,0 +1,1 @@
+Default Status filter: New, Active and Resolved are selected on startup. Reviewed, Approved and other statuses are unchecked. Users may change the filter manually. Clear All resets Status to these three defaults. No chart layouts or counting rules changed.
