@@ -69,7 +69,6 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}tbody tr:hover{back
 @media screen and (max-width:1200px){.g3{grid-template-columns:repeat(2,minmax(0,1fr))}.g3 .span2{grid-column:1/-1}}
 @media screen and (max-width:980px){.shell{grid-template-columns:1fr}.pane{position:static;max-height:none}.g2,.g3{grid-template-columns:1fr}.span2{grid-column:auto!important}}
 @media screen and (max-width:560px){.shell{padding:8px}.topbar{padding:10px}.actions{width:100%}.kpi .v{font-size:21px}}
-
 /* ---------- print / PDF ---------- */
 body.printing .topbar,body.printing .pane,body.printing .tabs,body.printing .toolbar .hint{display:none!important}
 body.printing .shell{display:block;padding:0;max-width:none}
@@ -90,7 +89,6 @@ body.printing .printcover{display:block}
 }
 .printcover h2{margin:0 0 4px;font-size:22px;color:#0b1f36}.printcover p{margin:3px 0;font-size:12px;color:#334155}
 .printcover{border-bottom:3px solid #2563eb;padding-bottom:10px;margin-bottom:12px}
-
 /* deterministic layout while printing (charts are re-rendered at this exact width) */
 body.printing .g3{grid-template-columns:repeat(3,minmax(0,1fr))!important}
 body.printing .g2{grid-template-columns:repeat(2,minmax(0,1fr))!important}
@@ -99,7 +97,6 @@ body.printing .g2 .span2{grid-column:1/-1!important}
 body.printing .kpis:not(.inner){grid-template-columns:repeat(8,minmax(0,1fr))!important}
 body.printing .kpi .v{font-size:20px}
 body.printing .chart.xtall{height:420px}
-
 /* ===== Multi-select filter layout fix ===== */
 .ms-panel input[type=search]{width:100%;padding:7px 9px;font-size:13px}
 .ms-panel input[type=checkbox]{width:16px;height:16px;padding:0;border:0;margin:2px 0 0;flex:0 0 16px;accent-color:#2563eb;cursor:pointer}
@@ -115,27 +112,25 @@ body.printing .chart.xtall{height:420px}
 #levelConfigPanel .toolbar button.secondary{background:#eaf1fa;color:#2e557d}
 #levelConfigPanel td{white-space:normal}#levelConfigPanel .remove-level{border:1px solid #fca5a5;background:#fff1f2;color:#991b1b;padding:7px 10px;border-radius:7px;cursor:pointer}
 #levelMessage{font-size:12px;color:#35618b}
-
 /* 3D spatial views: isolated styling, all other layouts unchanged */
 #p-spatial .chart{position:relative;min-height:380px}#p-spatial .chart.xtall{min-height:500px}
 #p-spatial .js-plotly-plot,#p-spatial .plot-container{width:100%!important;height:100%!important}
 #p-spatial .modebar{top:4px!important;right:4px!important}#p-spatial .card{overflow:hidden}
-
 /* Shared report load progress: independent of dashboard layout */
 #loadingPanel{margin:12px auto 0;max-width:1720px;background:#fff;border:1px solid #cbd5e1;border-radius:10px;padding:12px 16px;box-shadow:0 2px 10px #10243c12}
 #loadingPanel[hidden]{display:none}.loadingTitle{display:flex;justify-content:space-between;gap:10px;color:#23415f;font-size:13px}
 #loadingProgress{display:block;width:100%;height:13px;margin:9px 0;accent-color:#2563eb}
 #loadingFile{font-size:12px;color:#64748b;overflow-wrap:anywhere}
-
 .report-chooser{position:fixed;inset:0;background:#0f172aa8;z-index:1000;display:flex;align-items:center;justify-content:center;padding:14px}.report-chooser[hidden]{display:none}.report-dialog{background:white;border-radius:14px;max-width:760px;width:100%;max-height:90vh;overflow:auto;padding:24px;box-shadow:0 20px 60px #0005}.report-dialog h2{margin:0 0 8px}.report-dialog p{font-size:13px;color:#64748b}.report-list{max-height:48vh;overflow:auto;border:1px solid #dbe4ee;border-radius:8px;padding:8px}.report-list label{display:flex;align-items:center;gap:12px;padding:9px;border-bottom:1px solid #edf2f7;font-size:13px}.report-list input[type=checkbox]{width:17px;height:17px;flex-shrink:0}.report-list span{flex:1;overflow-wrap:anywhere}.report-list small{color:#64748b}.report-actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.report-actions button{border:1px solid #cbd5e1;border-radius:7px;background:#eef4fc;color:#23456b;padding:9px 12px;cursor:pointer}.report-actions button.primary{background:#2563eb;color:white}#reportChooserStatus{color:#b45309}
-
 /* Details page jump control; scoped to pager only */
 #dtJump{width:86px;min-width:70px;max-width:100px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:7px;background:#fff;color:#21374e;text-align:center;font-size:12px}
 .page-jump-label{font-size:12px;color:#64748b;margin:0 2px 0 8px}.pager{flex-wrap:wrap;align-items:center;justify-content:flex-end}
 @media(max-width:650px){#dtJump{width:70px}.pager{margin-left:0}}
-
 /* Match Clash Counting Mode with the other sidebar filter dropdown typography. */
 #groupCountMode{font-size:12px;font-family:inherit;font-weight:400;line-height:1.4;padding:8px 10px;width:100%;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#334155}
 #groupCountMode option{font-size:12px;font-weight:400}
-
 .project-list{display:grid;gap:8px;max-height:55vh;overflow:auto}.project-choice{width:100%;display:block;text-align:left;white-space:normal;background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a5f;border-radius:8px;padding:12px;font-size:14px}.project-choice:hover{background:#dbeafe}#projectChooserStatus{font-size:12px;color:#64748b}
+/* Discipline Matrix: taller zoomable Clash Matrix + compact Sunburst toolbar */
+.chart.xxtall{height:640px}body.printing .chart.xxtall{height:520px}
+#mxHint{margin:-2px 0 4px}
+.sunbar{gap:6px 10px;margin-bottom:4px}.sunbar select{max-width:150px}

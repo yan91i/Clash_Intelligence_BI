@@ -21,3 +21,9 @@
 - GUID matching can overstate new/removed clashes if GUIDs are regenerated.
 - The HTTP server does not provide authentication. Restrict access to trusted LAN users.
 - Included `sample_data` contains synthetic demonstration reports; copy them into `clash_data` only if you want to test the dashboard.
+
+## v4.1 changes
+- Discipline Matrix: Risk Quadrant Bubble Chart removed; Sunburst (with its Level / Metric / Top controls) moved here from Hierarchy Analysis.
+- Hierarchy Analysis page removed (Treemap dropped; Chart Builder still offers Treemap and Sunburst).
+- Clash Matrix is zoomable: drag the sliders (bottom / right), use Box Zoom in the toolbox, or Ctrl + mouse wheel; drag to pan. Starts with the first 30 × 30 disciplines.
+- Overview > Clash Severity shows Open (New + Active) clashes only and ignores the sidebar filters (follows the Snapshot selector).

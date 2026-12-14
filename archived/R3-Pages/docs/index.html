@@ -66,7 +66,6 @@
       <button type="button" data-page="compare">Test Comparison</button>
       <button type="button" data-page="change">Change Tracking</button>
       <button type="button" data-page="matrix">Discipline Matrix</button>
-      <button type="button" data-page="hier">Hierarchy Analysis</button>
       <button type="button" data-page="spatial">Spatial Analysis</button>
       <button type="button" data-page="builder">Chart Builder</button>
       <button type="button" data-page="details">Details</button>
@@ -85,7 +84,7 @@
       <div class="grid g3">
         <div class="card"><div class="ct">Status Distribution <small>Click to filter</small></div><div class="chart" id="ovStatus"></div></div>
         <div class="card"><div class="ct">Resolution Rate</div><div class="chart" id="ovGauge"></div></div>
-        <div class="card"><div class="ct">Clash Severity <small>By |Distance|</small></div><div class="chart" id="ovSeverity"></div></div>
+        <div class="card"><div class="ct">Clash Severity <small>Open (New + Active) only · not affected by filters</small></div><div class="chart" id="ovSeverity"></div></div>
         <div class="card span2"><div class="ct">Clash Test Ranking (Stacked by Status) <small>Click to filter by Test</small></div><div class="chart tall" id="ovTests"></div></div>
         <div class="card"><div class="ct">Detection History <small>Click to change snapshot</small></div><div class="chart tall" id="ovTrend"></div></div>
         <div class="card span2"><div class="ct">Discipline Pair Treemap <small>Clash 1 → Clash 2, drill-down enabled</small></div><div class="chart tall" id="ovPair"></div></div>
@@ -149,28 +148,17 @@
     <!-- 5 Matrix -->
     <section class="page" id="p-matrix" data-title="Discipline Matrix Discipline Matrix">
       <div class="grid g2">
-        <div class="card span2"><div class="ct">Clash Matrix <small>Click a cell to filter the discipline pair</small></div><div class="chart xtall" id="mxHeat"></div></div>
+        <div class="card span2"><div class="ct">Clash Matrix <small>Click a cell to filter the discipline pair</small></div><div class="hint" id="mxHint"></div><div class="chart xxtall" id="mxHeat"></div></div>
         <div class="card"><div class="ct">Discipline Relationship Network <small>Nodes: Disciplines · Link width: Clash Count · Hover to focus connections</small></div><div class="chart xtall" id="mxGraph"></div></div>
-        <div class="card"><div class="ct">Risk Quadrant Bubble Chart <small>X: Clash Count · Y: Open Rate · Bubble Size: Open Count</small></div><div class="chart xtall" id="mxQuad"></div></div>
+        <div class="card"><div class="ct">Sunburst <small>Click a segment to drill down; click the centre to go back</small></div>
+          <div class="toolbar sunbar">
+            <label class="inl">Level 1 <select id="hL1"></select></label>
+            <label class="inl">Level 2 <select id="hL2"></select></label>
+            <label class="inl">Level 3 <select id="hL3"></select></label>
+            <label class="inl">Metric <select id="hMetric"><option value="count">Clash Count</option><option value="open">Open Count</option></select></label>
+            <label class="inl">Top per Level <select id="hTop"><option>8</option><option selected>12</option><option>20</option><option>50</option></select></label>
+          </div><div class="chart xtall" id="mxSun"></div></div>
         <div class="card span2"><div class="ct">Discipline Pair × Status</div><div class="chart tall" id="mxPairStatus"></div></div>
-      </div>
-    </section>
-
-    <!-- 6 Hierarchy -->
-    <section class="page" id="p-hier" data-title="Hierarchy Analysis Hierarchy">
-      <div class="card">
-        <div class="toolbar">
-          <label class="inl">Level 1 <select id="hL1"></select></label>
-          <label class="inl">Level 2 <select id="hL2"></select></label>
-          <label class="inl">Level 3 <select id="hL3"></select></label>
-          <label class="inl">Metric <select id="hMetric"><option value="count">Clash Count</option><option value="open">Open Count</option></select></label>
-          <label class="inl">Top per Level <select id="hTop"><option>8</option><option selected>12</option><option>20</option><option>50</option></select></label>
-          <span class="hint">Click a segment/tile to drill down; click the centre or breadcrumb to go back.</span>
-        </div>
-      </div>
-      <div class="grid g2">
-        <div class="card"><div class="ct">Sunburst</div><div class="chart xtall" id="hSun"></div></div>
-        <div class="card"><div class="ct">Treemap</div><div class="chart xtall" id="hTree"></div></div>
       </div>
     </section>
 
