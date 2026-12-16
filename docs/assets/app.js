@@ -843,6 +843,31 @@ const PRIORITY_STYLE = {1: {name: '1st (Red)', color: '#ff0000', text: '#ffffff'
 const normDisc = s => String(s || '').toUpperCase().replace(/\s+/g, ' ').replace(/\s*-\s*/g, '-').trim();
 const PRIORITY_INDEX = (() => { const m = new Map(); for (const [r, cs] of Object.entries(CLASH_PRIORITY)) for (const [c, v] of Object.entries(cs)) m.set(normDisc(r) + '|' + normDisc(c), v); return m; })();
 // The reference matrix is triangular: look up both orientations.
+// BS- and UU- are big-discipline prefixes: when placing a Clash Test side into the App L matrix they are
+// ignored, so "HVAC", "BS-HVAC" and "BS HVAC" all match the BS-HVAC row/column. "DR" exists in both UU and BS;
+// such names are resolved by the other side of the pair (the combination that is ticked in App L wins,
+// preferring both sides in the same big discipline).
+const stripBig = s => normDisc(s).replace(/^(BS|UU)[- ]+(?=\S)/, '');
+const SUB_CANDIDATES = (() => { const m = new Map();
+  for (const k of PRIORITY_ORDER) { const n = normDisc(k), b = stripBig(k); if (b === n && /^(BS|UU)$/.test(n)) continue;
+    if (!m.has(b)) m.set(b, []); if (!m.get(b).includes(n)) m.get(b).push(n); }
+  return m; })();
+const candidatesOf = s => { const n = normDisc(s); if (PRIORITY_RANK.has(n)) return [n]; return SUB_CANDIDATES.get(stripBig(s)) || []; };
+const groupOf = n => (n.match(/^([A-Z]+)-/) || [, ''])[1];
+const placeCache = new Map();
+function placePair(d1, d2) {   // -> {key, ambiguous} | null ; key = "<row>|<col>" of a ticked App L cell
+  const ck = d1 + '\u0001' + d2; if (placeCache.has(ck)) return placeCache.get(ck);
+  const hits = [];
+  for (const a of candidatesOf(d1)) for (const b of candidatesOf(d2))
+    for (const key of [a + '|' + b, b + '|' + a]) if (PRIORITY_INDEX.has(key) && !hits.includes(key)) hits.push(key);
+  let res = null;
+  if (hits.length) {
+    const same = hits.filter(k => { const [x, y] = k.split('|'); return groupOf(x) === groupOf(y); });
+    const pick = (same.length === 1 ? same : hits);
+    res = {key: pick[0], ambiguous: pick.length > 1};
+  }
+  placeCache.set(ck, res); return res;
+}
 const priorityOf = (a, b) => PRIORITY_INDEX.get(normDisc(a) + '|' + normDisc(b)) || PRIORITY_INDEX.get(normDisc(b) + '|' + normDisc(a)) || 0;
 const PRIORITY_RANK = new Map(PRIORITY_ORDER.map((k, i) => [normDisc(k), i]));
 /* ---------- Clash Matrix with Priority (App L layout) ----------
@@ -851,12 +876,12 @@ const PRIORITY_RANK = new Map(PRIORITY_ORDER.map((k, i) => [normDisc(k), i]));
    cell row×column, or column×row when App L defines the pair only in the other orientation. */
 function drawPriorityMatrix(SR) {
   const rows = PRIORITY_ORDER, cols = PRIORITY_ORDER, ri = new Map(rows.map((r, i) => [normDisc(r), i]));
-  const cnt = new Map(); let skipped = 0;
+  const cnt = new Map(); let skipped = 0, ambiguous = 0;
   for (const r of SR) {
-    const a = normDisc(r.d1), b = normDisc(r.d2);
-    let key = PRIORITY_INDEX.has(a + '|' + b) ? a + '|' + b : PRIORITY_INDEX.has(b + '|' + a) ? b + '|' + a : null;
-    if (!key) { skipped++; continue; }
-    cnt.set(key, (cnt.get(key) || 0) + 1);
+    const pl = placePair(r.d1, r.d2);
+    if (!pl) { skipped++; continue; }
+    if (pl.ambiguous) ambiguous++;
+    cnt.set(pl.key, (cnt.get(pl.key) || 0) + 1);
   }
   const data = [];
   for (const [key, pr] of PRIORITY_INDEX) {
@@ -865,7 +890,7 @@ function drawPriorityMatrix(SR) {
       label: {show: v > 0, color: st.text, fontWeight: pr === 1 ? 'bold' : 'normal'}});
   }
   const shown = SR.length - skipped;
-  $('mxPrioHint').textContent = `${fmt(shown)} of ${fmt(SR.length)} clashes fall in App L ticked cells; ${fmt(skipped)} are in blank cells or pairs not in App L and are not shown.`;
+  $('mxPrioHint').textContent = `${fmt(shown)} of ${fmt(SR.length)} clashes fall in App L ticked cells; ${fmt(skipped)} are in blank cells or pairs not in App L and are not shown. BS- / UU- prefixes are ignored when matching.` + (ambiguous ? ` ${fmt(ambiguous)} clashes matched more than one cell (e.g. DR) and were put in the first.` : '');
   const ch = draw('mxPrio', {tooltip: {formatter: p => `${rows[p.value[1]]} × ${cols[p.value[0]]}<br><b>${fmt(p.value[2])}</b> clashes<br>Priority: ${PRIORITY_STYLE[p.value[3]].name}`},
     toolbox: toolbox({dataZoom: {title: {zoom: 'Box Zoom', back: 'Undo Zoom'}}}),
     grid: grid({top: 118, bottom: 44, left: 138, right: 40}),
@@ -880,9 +905,9 @@ function drawPriorityMatrix(SR) {
       itemStyle: {borderColor: '#94a3b8', borderWidth: 1},
       emphasis: {itemStyle: {shadowBlur: 12, shadowColor: 'rgba(0,0,0,.45)', borderColor: '#0f172a', borderWidth: 2}}}]
   }, {click: p => { if (!p.value[2]) return; const a = rows[p.value[1]], b = cols[p.value[0]];
-      // filter both orientations of the pair
-      S.F.d1 = new Set(uniq(SR.filter(r => [normDisc(r.d1), normDisc(r.d2)].sort().join('|') === [normDisc(a), normDisc(b)].sort().join('|')).map(r => r.d1)));
-      S.F.d2 = new Set(uniq(SR.filter(r => [normDisc(r.d1), normDisc(r.d2)].sort().join('|') === [normDisc(a), normDisc(b)].sort().join('|')).map(r => r.d2)));
+      // filter every clash placed in this cell (both orientations, with or without BS-/UU- prefix)
+      const cellKey = normDisc(a) + '|' + normDisc(b), hit = SR.filter(r => { const pl = placePair(r.d1, r.d2); return pl && pl.key === cellKey; });
+      S.F.d1 = new Set(uniq(hit.map(r => r.d1))); S.F.d2 = new Set(uniq(hit.map(r => r.d2)));
       syncFilters(); update(); toast(`Filtered ${a} × ${b}`); }});
   return ch;
 }
