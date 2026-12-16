@@ -20,8 +20,11 @@ All notable changes to the project, newest first. Version numbers follow the pac
 ### Added
 - Priority table `CLASH_PRIORITY` in `assets/app.js`, transcribed cell by cell from the App L screenshot;
   `PRIORITY_MATRIX.csv` lists it for checking.
-  - 6 cells under the "Page 1" watermark (UU-TEL / UU-AFL rows) set to Yellow; BS-DR × AR read as Orange – to be confirmed.
 - Priority legend and priority in the tooltip.
+### Verified (2026-12-16)
+- Checked against *Attachment E - Clash Matrix Rev.1.xlsx*: 304 ticked cells, all colours match.
+- Corrected: AS-AFA&AFS × CV-TS removed (not ticked in the Excel; read as orange from the screenshot).
+- Watermark cells confirmed Yellow. BS-DR × AR is #ED7D31 in the Excel (darker orange); treated as Orange (2nd).
 ### Note
 - In v4.6 the priority colours replaced the original matrix colours; superseded by v4.7.
 
