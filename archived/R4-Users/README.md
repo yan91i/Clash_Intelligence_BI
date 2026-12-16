@@ -55,3 +55,13 @@ Level settings (Definitions > Level Elevations) now apply to **one project only*
 Then run `publish.bat`. With sign-in, a project's levels are inside the encrypted data, so only users of that project see them.
 "Save Levels" in the browser keeps a draft for that project only; "Use Published Levels" discards the draft.
 The old global `level_config.json` is no longer used - copy its levels into the right project with `set`.
+
+## v4.7 – Clash Matrix with Priority
+- Discipline Matrix page: the **original Clash Matrix is kept unchanged** (blue heat map).
+- Below it, a new **Clash Matrix with Priority** uses the fixed App L - Clash Matrix v5.1a layout and colours:
+  Red = 1st, Orange = 2nd, Yellow = 3rd; the number in a cell is the clash count.
+- Only App L ticked cells show data. Clashes whose pair is blank in App L (or not in App L) are not shown;
+  the line above the chart says how many clashes are shown / not shown.
+- A clash pair is placed in its App L cell row x column, or column x row when App L defines it only the other way round.
+- Faint coloured cell = ticked in App L but no clashes. The priority table is in `assets/app.js` (`CLASH_PRIORITY`)
+  and listed in `PRIORITY_MATRIX.csv`.
