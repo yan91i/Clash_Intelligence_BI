@@ -27,3 +27,6 @@
 - Hierarchy Analysis page removed (Treemap dropped; Chart Builder still offers Treemap and Sunburst).
 - Clash Matrix is zoomable: drag the sliders (bottom / right), use Box Zoom in the toolbox, or Ctrl + mouse wheel; drag to pan. Starts with the first 30 × 30 disciplines.
 - Overview > Clash Severity shows Open (New + Active) clashes only and ignores the sidebar filters (follows the Snapshot selector).
+
+## v4.3
+Sign-in with per-user project access on GitHub Pages: see SIGN_IN_README.md.

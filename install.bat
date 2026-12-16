@@ -13,12 +13,12 @@ if not errorlevel 1 (
   )
   set "PY=python"
 )
-%PY% -m pip install --user openpyxl
+%PY% -m pip install --user openpyxl cryptography
 if errorlevel 1 (
-  echo ERROR: openpyxl installation failed.
+  echo ERROR: installation failed.
   pause
   exit /b 1
 )
-%PY% -c "import openpyxl; print('openpyxl:',openpyxl.__version__)"
+%PY% -c "import openpyxl, cryptography; print('openpyxl', openpyxl.__version__, '/ cryptography', cryptography.__version__)"
 pause
 endlocal

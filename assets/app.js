@@ -131,13 +131,69 @@ async function fetchData(url, fresh = false) {
   const res = await fetch(DATA_ROOT + url, {cache: fresh ? 'no-cache' : 'default'});
   if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + url);
   let bytes = new Uint8Array(await res.arrayBuffer());
+  if (bytes[0] === 0x43 && bytes[1] === 0x49 && bytes[2] === 0x45 && bytes[3] === 0x31) {   // "CIE1" = encrypted project file
+    const key = session && session.keys[url.split('/')[0]];
+    if (!key) throw new Error('You do not have access to this project');
+    bytes = new Uint8Array(await crypto.subtle.decrypt({name: 'AES-GCM', iv: bytes.slice(4, 16)}, key, bytes.slice(16)));
+  }
   if (bytes[0] === 0x1f && bytes[1] === 0x8b) {           // gzip file (served as-is by GitHub Pages)
     if (typeof DecompressionStream === 'undefined') throw new Error('Please use a current version of Edge or Chrome');
     bytes = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
   }
   return JSON.parse(new TextDecoder().decode(bytes));
 }
-async function loadManifest() { manifest = await fetchData('manifest.json', true); return manifest; }
+async function loadManifest() {
+  const m = await fetchData('manifest.json', true);
+  if (m.auth) { if (!session) throw new Error('Please sign in'); m.projects = session.projects; }
+  manifest = m; return manifest;
+}
+/* ---------- sign-in (static site: access is enforced by encryption, see access.py) ---------- */
+const SESSION_KEY = 'clashbi.session';
+let session = null; // {user, projects, keys: {projectDir: CryptoKey}}
+const hexToBytes = h => new Uint8Array(h.match(/../g).map(x => parseInt(x, 16)));
+const bytesToHex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+async function importKeys(hexKeys) {
+  const out = {};
+  for (const [dir, h] of Object.entries(hexKeys)) out[dir] = await crypto.subtle.importKey('raw', hexToBytes(h), 'AES-GCM', false, ['decrypt']);
+  return out;
+}
+async function openEnvelope(payload, save) {
+  session = {user: payload.user, projects: payload.projects, keys: await importKeys(payload.keys)};
+  if (save) sessionStorage.setItem(SESSION_KEY, JSON.stringify(payload));   // until the browser tab is closed
+}
+async function restoreSession() {
+  try { const raw = sessionStorage.getItem(SESSION_KEY); if (!raw) return false; await openEnvelope(JSON.parse(raw), false); return true; }
+  catch { sessionStorage.removeItem(SESSION_KEY); return false; }
+}
+async function signIn(name, password) {
+  const m = await fetchData('manifest.json', true);
+  const id = bytesToHex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(name.trim().toLowerCase())));
+  const env = m.auth && m.auth.users[id];
+  const fail = () => { throw new Error('Incorrect username or password.'); };
+  if (!env) { await sleep(600); fail(); }
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+  const kek = await crypto.subtle.deriveKey({name: 'PBKDF2', salt: hexToBytes(env.salt), iterations: env.iter, hash: 'SHA-256'},
+    base, {name: 'AES-GCM', length: 256}, false, ['decrypt']);
+  let plain;
+  try { plain = await crypto.subtle.decrypt({name: 'AES-GCM', iv: hexToBytes(env.iv)}, kek, hexToBytes(env.blob)); } catch { fail(); }
+  await openEnvelope(JSON.parse(new TextDecoder().decode(plain)), true);
+}
+function showSignedInUser() {
+  if (!session) return;
+  $('whoami').textContent = '👤 ' + session.user; $('whoami').hidden = false; $('signOut').hidden = false; $('signOut2').hidden = false;
+}
+async function startApp() {
+  let m;
+  try { m = await fetchData('manifest.json', true); }
+  catch (e) { $('projectChooser').hidden = false; $('projectChooserStatus').textContent = 'Unable to load the site data: ' + e.message; return; }
+  if (!m.auth) return showProjectChooser();                       // site built with --public
+  if (!window.isSecureContext || !(window.crypto && crypto.subtle)) {
+    $('signInBox').hidden = false; $('signInErr').textContent = 'Sign-in needs a secure address: open the https:// GitHub Pages link (or http://localhost).';
+    $('signInForm').querySelector('button').disabled = true; return;
+  }
+  if (await restoreSession()) { showSignedInUser(); return showProjectChooser(); }
+  $('signInBox').hidden = false; $('siUser').focus();
+}
 const projectInfo = name => (manifest && manifest.projects.find(p => p.name === name)) || null;
 /* Compact columns from the server (v3): dictionary-encoded strings + numeric arrays.
    Heavy text (Clash Name / ID / Item 1 / Item 2 / Grid) is loaded on demand from data/<project>/<report>.d<N>.json.gz. */
@@ -1144,7 +1200,7 @@ async function showProjectChooser(){
     if(requestId !== projectListRequest) return;
     const uniqueProjects = [...new Map(data.projects.map(project => [project.name, project])).values()];
     for(const project of uniqueProjects){const btn=document.createElement("button");btn.type="button";btn.className="project-choice";btn.textContent=project.name+" ("+project.files+" reports)";btn.addEventListener("click",()=>{selectedProject=project.name;$('brandTitle').textContent='◈ Clash Intelligence - '+selectedProject;selectedReportNames=[];$("projectChooser").hidden=true;showReportChooser();});host.append(btn);}
-    $("projectChooserStatus").textContent=uniqueProjects.length?"Select one project to continue.":"No projects published yet. Run publish.bat on the data PC.";
+    $("projectChooserStatus").textContent=uniqueProjects.length?"Select one project to continue.":"No projects are assigned to your account. Please contact the administrator.";
   }catch(e){$("projectChooserStatus").textContent="Unable to list projects: "+e.message;}
 }
 async function showReportChooser() {
@@ -1326,7 +1382,16 @@ if (typeof echarts === 'undefined') { document.body.insertAdjacentHTML('afterbeg
 initControls();
 applyView(readHash());
 showPage(S.page);
-showProjectChooser();
+$('signInForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const btn = e.target.querySelector('button'); btn.disabled = true; $('signInErr').textContent = 'Signing in…';
+  try { await signIn($('siUser').value, $('siPass').value); $('signInBox').hidden = true; $('siPass').value = ''; showSignedInUser(); showProjectChooser(); }
+  catch (err) { $('signInErr').textContent = err.message; }
+  finally { btn.disabled = false; }
+});
+const doSignOut = () => { sessionStorage.removeItem(SESSION_KEY); location.reload(); };
+$('signOut').addEventListener('click', doSignOut); $('signOut2').addEventListener('click', doSignOut);
+startApp();
 window.__clashBI = S; // for troubleshooting in the browser console
 /* REPORT_CHOOSER_FIX_2026: initialize after DOM is ready, avoid relying on string-matched old handlers. */
 (function bindReportChooserFix(){

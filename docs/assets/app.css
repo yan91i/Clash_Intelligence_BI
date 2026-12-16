@@ -134,3 +134,11 @@ body.printing .chart.xtall{height:420px}
 .chart.xxtall{height:640px}body.printing .chart.xxtall{height:520px}
 #mxHint{margin:-2px 0 4px}
 .sunbar{gap:6px 10px;margin-bottom:4px}.sunbar select{max-width:150px}
+
+/* sign-in */
+.whoami{font-size:12px;color:#cfe0f3;margin-left:4px;white-space:nowrap}
+.signin{background:#0b1f36}
+.signin-dialog{max-width:380px}.signin-dialog label{display:block;font-size:12px;font-weight:700;color:#475569;margin:12px 0 5px}
+.signin-dialog input{width:100%;padding:10px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px}
+.signin-dialog button{margin-top:18px;width:100%;justify-content:center;padding:11px}
+.signin-err{color:#b91c1c;font-size:13px;margin-top:10px;min-height:18px}

@@ -19,6 +19,7 @@ Usage:
 import argparse, gzip, hashlib, json, shutil, sys, datetime
 from pathlib import Path
 
+import access
 import serve_bi as core   # parsing, Reviewed/Approved removal and .report_cache are shared with the LAN server
 
 ROOT = Path(__file__).resolve().parent
@@ -33,14 +34,21 @@ def h(text, n=12):
     return hashlib.sha1(text.encode("utf-8")).hexdigest()[:n]
 
 
-def write_gz(path, obj):
+def write_gz(path, obj, key=None):
     raw = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    path.write_bytes(gzip.compress(raw, 6, mtime=0))   # mtime=0 -> identical output for identical data (clean git diffs)
+    data = gzip.compress(raw, 6, mtime=0)
+    path.write_bytes(access.encrypt_file_bytes(data, key) if key else data)   # mtime=0 -> identical output for identical data (clean git diffs)
     return path.stat().st_size
 
 
-def build(omit_details=False, omit_xyz=False):
+def build(omit_details=False, omit_xyz=False, public=False):
     projects = []
+    users = {n: u for n, u in access.load_users().get("users", {}).items() if not u.get("disabled")}
+    encrypt = not public
+    if encrypt and not users:
+        sys.exit("No accounts in users.json. Add one with manage_users.bat first "
+                 "(or build an unprotected site with --public).")
+    keys = access.load_keys() if encrypt else {}
     names = sorted(core.project_dirs())
     if core.project_files("(Root Reports)"):
         names.insert(0, "(Root Reports)")
@@ -51,6 +59,7 @@ def build(omit_details=False, omit_xyz=False):
     written = set()
     for pname in names:
         pdir = "p" + h(pname, 10)
+        pkey = access.project_key(pname, keys) if encrypt else None
         (DATA_OUT / pdir).mkdir(exist_ok=True)
         files = []
         for f in core.project_files(pname):
@@ -66,13 +75,13 @@ def build(omit_details=False, omit_xyz=False):
             key = h(f"{pname}|{f.name}|{entry['payload'][:64]}|{len(entry['payload'])}|{omit_details}|{omit_xyz}", 16)
             if omit_xyz:
                 compact = dict(compact, num=dict(compact["num"], x=[None] * n, y=[None] * n, z=[None] * n))
-            size = write_gz(DATA_OUT / pdir / f"{key}.json.gz", {**meta, "compact": compact})
+            size = write_gz(DATA_OUT / pdir / f"{key}.json.gz", {**meta, "compact": compact}, pkey)
             written.add(f"{pdir}/{key}.json.gz")
             chunks = 0
             if not omit_details:
                 for k, start in enumerate(range(0, n, CHUNK)):
                     part = {fld: details[fld][start:start + CHUNK] for fld in core.DETAIL_FIELDS}
-                    size += write_gz(DATA_OUT / pdir / f"{key}.d{k}.json.gz", part)
+                    size += write_gz(DATA_OUT / pdir / f"{key}.d{k}.json.gz", part, pkey)
                     written.add(f"{pdir}/{key}.d{k}.json.gz")
                     chunks += 1
             files.append({"name": f.name, "date": meta["date"], "bytes": f.stat().st_size, "count": n,
@@ -90,6 +99,22 @@ def build(omit_details=False, omit_xyz=False):
     manifest = {"built": datetime.datetime.now().isoformat(timespec="seconds"),
                 "options": {"details": not omit_details, "xyz": not omit_xyz, "chunk": CHUNK},
                 "levels": levels, "projects": projects}
+    if encrypt:
+        # Project list + keys are only readable after sign-in: each user gets an envelope
+        # containing just the projects mapped to them, encrypted with their password key.
+        access.save_keys(keys)
+        envelopes = {}
+        for name, u in sorted(users.items()):
+            if "kek" not in u:
+                print(f"WARNING: account '{name}' has no password key - run: manage_users.py passwd {name}")
+                continue
+            allow = set(u.get("projects", []))
+            mine = [p for p in projects if "*" in allow or p["name"] in allow]
+            envelopes[access.user_id(name)] = access.wrap_for_user(u, {
+                "user": name, "projects": mine, "keys": {p["dir"]: keys[p["name"]] for p in mine}})
+            print(f"  account {name}: {', '.join(p['name'] for p in mine) or '(no projects)'}")
+        manifest["projects"] = []
+        manifest["auth"] = {"users": envelopes}
     (DATA_OUT / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
     written.add("manifest.json")
 
@@ -122,6 +147,7 @@ def build(omit_details=False, omit_xyz=False):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--omit-details", action="store_true", help="do not publish Clash Name/ID/Item/Grid text")
+    ap.add_argument("--public", action="store_true", help="publish WITHOUT sign-in (everyone sees every project)")
     ap.add_argument("--omit-xyz", action="store_true", help="do not publish X/Y/Z clash coordinates")
     a = ap.parse_args()
-    build(a.omit_details, a.omit_xyz)
+    build(a.omit_details, a.omit_xyz, a.public)

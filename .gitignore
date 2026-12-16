@@ -3,3 +3,6 @@ clash_data/
 __pycache__/
 *.pyc
 backup/
+users.json
+project_keys.json
+*.tmp

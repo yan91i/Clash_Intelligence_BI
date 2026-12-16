@@ -21,10 +21,16 @@
     <button id="shareView" type="button" class="ghost" title="Copy a link containing the current page and filters">⧉ Share View</button>
     <button id="exportCsv" type="button" class="ghost">⤓ CSV</button>
     <button id="exportPdf" type="button" class="primary">⤓ Export PDF (All Pages)</button>
+    <span id="whoami" class="whoami" hidden></span><button id="signOut" type="button" class="ghost" hidden>Sign out</button>
   </div>
 </header>
 
-<div id="projectChooser" class="report-chooser" role="dialog" aria-modal="true" aria-labelledby="projectChooserTitle" hidden><div class="report-dialog"><h2 id="projectChooserTitle">Select Project</h2><p>Choose a first-level folder inside clash_data.</p><div id="projectChooserList" class="project-list"></div><p id="projectChooserStatus" role="status"></p></div></div>
+<div id="signInBox" class="report-chooser signin" role="dialog" aria-modal="true" aria-labelledby="signInTitle" hidden><form id="signInForm" class="report-dialog signin-dialog" autocomplete="on">
+  <h2 id="signInTitle">◈ Clash Intelligence</h2><p>Sign in with the account provided by the administrator.</p>
+  <label for="siUser">Username</label><input id="siUser" name="username" autocomplete="username" required>
+  <label for="siPass">Password</label><input id="siPass" name="password" type="password" autocomplete="current-password" required>
+  <button type="submit" class="primary">Sign in</button><div id="signInErr" class="signin-err" role="alert" aria-live="polite"></div></form></div>
+<div id="projectChooser" class="report-chooser" role="dialog" aria-modal="true" aria-labelledby="projectChooserTitle" hidden><div class="report-dialog"><h2 id="projectChooserTitle">Select Project</h2><p>Projects assigned to your account.</p><div id="projectChooserList" class="project-list"></div><p id="projectChooserStatus" role="status"></p><div class="report-actions"><button type="button" id="signOut2" hidden>Sign out</button></div></div></div>
 <div id="reportChooser" class="report-chooser" role="dialog" aria-modal="true" aria-labelledby="reportChooserTitle" hidden>
  <div class="report-dialog"><h2 id="reportChooserTitle">Select Clash Reports</h2>
  <p>Choose which reports from the clash_data folder to load. Unselected files will not be parsed or included in any dashboard calculations.</p>
