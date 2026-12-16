@@ -5,6 +5,16 @@ All notable changes to the project, newest first. Version numbers follow the pac
 
 ---
 
+## v4.7.3 – 2026-12-16 · All big-discipline prefixes + group fallback
+### Changed
+- Prefix rule extended from BS- / UU- to all big disciplines: AR-, ST-, UU-, BS-, CV-, AS- (SAS-), DE.
+  Checked against App L: the only sub-discipline name shared by two groups is `DR` (UU / BS), handled as in v4.7.2.
+- Group fallback: if no sub-discipline cell is ticked, the pair goes to the big-discipline cell App L ticks
+  (App L ticks BS-HVAC/FS/EL/PL/DR × **AR** and BS-DR × **UU** at group level), e.g. BS-HVAC × AR-EW -> BS-HVAC × AR.
+  The hint line reports how many clashes were placed this way.
+### Not matched (unchanged)
+- Names not in App L, e.g. AS-MISC, AS-APS, bare BS / CV / ST / UU against AS-MISC, "Steel frame 3D CAD".
+
 ## v4.7.2 – 2026-12-16 · BS- / UU- prefixes ignored when matching
 ### Changed
 - Clash Matrix with Priority: `BS-` and `UU-` are treated as big-discipline prefixes and ignored when a Clash Test
