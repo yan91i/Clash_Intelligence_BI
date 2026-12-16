@@ -796,9 +796,99 @@ function pageChange() {
 }
 /* ================= 5. Discipline matrix ================= */
 const MATRIX_WINDOW = 30; // initial number of rows / columns shown in the Clash Matrix (zoom or drag the sliders to see more)
+/* ---------- Clash priority (App L - Clash Matrix v5.1a) ----------
+   1 = Red (1st priority), 2 = Orange (2nd), 3 = Yellow (3rd). Transcribed from the reference matrix; do not edit.
+   Keys are "<group>-<sub-discipline>" exactly as parsed from Clash Test names (e.g. "AR-EW", "ST-RF ST"). */
+const CLASH_PRIORITY = {
+  'AR-EW': {"AR-EW": 2},
+  'AR-IW': {"AR-IW": 3},
+  'AR-FL': {"AR-EW": 3, "AR-IW": 3, "AR-FL": 3},
+  'AR-CL': {"AR-EW": 3, "AR-IW": 2, "AR-CL": 3},
+  'ST-RF ST': {"AR-EW": 1, "AR-IW": 3, "ST-RF ST": 3},
+  'ST-BD ST': {"AR-EW": 2, "AR-IW": 2, "AR-FL": 3, "AR-CL": 3, "ST-RF ST": 3, "ST-BD ST": 3},
+  'ST-SS': {"AR-EW": 3, "AR-IW": 3, "AR-FL": 3, "AR-CL": 2, "ST-RF ST": 3, "ST-BD ST": 3, "ST-SS": 1},
+  'UU-SE': {"ST-SS": 1, "UU-SE": 3},
+  'UU-LT': {"ST-SS": 1, "UU-SE": 3, "UU-LT": 3},
+  'UU-TG': {"ST-SS": 1, "UU-SE": 3, "UU-LT": 3, "UU-TG": 3},
+  'UU-FW': {"ST-SS": 1, "UU-SE": 3, "UU-LT": 3, "UU-TG": 3, "UU-FW": 3},
+  'UU-SW': {"ST-SS": 1, "UU-SE": 3, "UU-LT": 3, "UU-TG": 3, "UU-FW": 3, "UU-SW": 3},
+  'UU-DR': {"ST-SS": 1, "UU-SE": 1, "UU-LT": 1, "UU-TG": 1, "UU-FW": 1, "UU-SW": 1, "UU-DR": 1},
+  'UU-CLP': {"ST-SS": 1, "UU-SE": 3, "UU-LT": 3, "UU-TG": 3, "UU-FW": 3, "UU-SW": 3, "UU-DR": 1, "UU-CLP": 3},
+  'UU-AA': {"ST-SS": 1, "UU-SE": 3, "UU-LT": 3, "UU-TG": 3, "UU-FW": 3, "UU-SW": 3, "UU-DR": 1, "UU-CLP": 3, "UU-AA": 3},
+  'UU-PM': {"ST-SS": 1, "UU-SE": 3, "UU-LT": 3, "UU-TG": 3, "UU-FW": 3, "UU-SW": 3, "UU-DR": 1, "UU-CLP": 3, "UU-AA": 3, "UU-PM": 3},
+  'UU-CW': {"ST-SS": 1, "UU-SE": 3, "UU-LT": 3, "UU-TG": 3, "UU-FW": 3, "UU-SW": 3, "UU-DR": 1, "UU-CLP": 3, "UU-AA": 3, "UU-PM": 3, "UU-CW": 3},
+  'UU-TEL': {"ST-SS": 1, "UU-SE": 3, "UU-LT": 3, "UU-TG": 3, "UU-FW": 3, "UU-SW": 3, "UU-DR": 1, "UU-CLP": 3, "UU-AA": 3, "UU-PM": 3, "UU-CW": 3, "UU-TEL": 3},
+  'UU-IR': {"ST-SS": 1, "UU-SE": 3, "UU-LT": 3, "UU-TG": 3, "UU-FW": 3, "UU-SW": 3, "UU-DR": 1, "UU-CLP": 3, "UU-AA": 3, "UU-PM": 3, "UU-CW": 3, "UU-TEL": 3, "UU-IR": 3},
+  'UU-AFL': {"ST-SS": 1, "UU-SE": 3, "UU-LT": 3, "UU-TG": 3, "UU-FW": 3, "UU-SW": 3, "UU-DR": 1, "UU-CLP": 3, "UU-AA": 3, "UU-PM": 3, "UU-CW": 3, "UU-TEL": 3, "UU-IR": 3, "UU-AFL": 3},
+  'BS-HVAC': {"AR": 1, "ST-RF ST": 1, "ST-BD ST": 1, "BS-HVAC": 1},
+  'BS-FS': {"AR": 3, "ST-RF ST": 2, "ST-BD ST": 2, "BS-HVAC": 1, "BS-FS": 3},
+  'BS-EL': {"AR": 3, "ST-RF ST": 2, "ST-BD ST": 2, "BS-HVAC": 1, "BS-FS": 3, "BS-EL": 3},
+  'BS-PL': {"AR": 3, "ST-RF ST": 2, "ST-BD ST": 2, "BS-HVAC": 1, "BS-FS": 3, "BS-EL": 3, "BS-PL": 3},
+  'BS-DR': {"AR": 2, "ST-RF ST": 1, "ST-BD ST": 1, "ST-SS": 1, "UU": 1, "BS-HVAC": 1, "BS-FS": 1, "BS-EL": 1, "BS-PL": 1, "BS-DR": 1},
+  'CV-TP': {"AR-EW": 3, "AR-FL": 3, "CV-TP": 3},
+  'CV-SF': {"AR-EW": 3, "AR-FL": 3, "UU-SW": 2, "UU-DR": 2, "UU-CLP": 2, "UU-AA": 2, "UU-PM": 2, "UU-CW": 2, "UU-TEL": 2, "UU-IR": 2, "UU-AFL": 2, "CV-TP": 3, "CV-SF": 3},
+  'CV-BG': {"AR-EW": 3, "UU-SW": 2, "UU-DR": 2, "UU-CLP": 2, "UU-AA": 2, "UU-PM": 2, "UU-CW": 2, "UU-TEL": 2, "UU-IR": 2, "UU-AFL": 2, "CV-TP": 3, "CV-SF": 3, "CV-BG": 3},
+  'CV-RD': {"AR-EW": 3, "AR-FL": 3, "CV-TP": 3, "CV-SF": 3, "CV-BG": 3, "CV-RD": 3},
+  'CV-TS': {"AR-EW": 3, "CV-TP": 3, "CV-SF": 3, "CV-BG": 3, "CV-RD": 3, "CV-TS": 3},
+  'CV-TN': {"AR-EW": 3, "ST-SS": 1, "UU-SW": 2, "UU-DR": 2, "UU-CLP": 2, "UU-AA": 2, "UU-PM": 2, "UU-CW": 2, "UU-TEL": 2, "UU-IR": 2, "UU-AFL": 2, "CV-TP": 3, "CV-SF": 3, "CV-BG": 3, "CV-RD": 3, "CV-TS": 3, "CV-TN": 3},
+  'AS-IAS': {"AR-IW": 3, "AR-FL": 3, "AR-CL": 2, "ST-RF ST": 3, "ST-BD ST": 3, "ST-SS": 3, "BS-HVAC": 2, "BS-FS": 2, "BS-EL": 2, "BS-PL": 2, "BS-DR": 2, "AS-IAS": 3},
+  'AS-AFA&AFS': {"ST-SS": 3, "UU-SW": 2, "UU-DR": 2, "UU-CLP": 2, "UU-AA": 2, "UU-PM": 2, "UU-CW": 2, "UU-TEL": 2, "UU-IR": 2, "UU-AFL": 2, "CV-TP": 2, "CV-SF": 2, "CV-BG": 2, "CV-RD": 2, "CV-TS": 2, "CV-TN": 2, "AS-AFA&AFS": 1},
+  'AS-BHS': {"AR-IW": 2, "AR-FL": 3, "AR-CL": 3, "ST-RF ST": 3, "ST-BD ST": 3, "ST-SS": 1, "UU-SW": 3, "UU-DR": 3, "UU-CLP": 3, "UU-AA": 3, "UU-PM": 3, "UU-CW": 3, "UU-TEL": 3, "UU-IR": 3, "UU-AFL": 3, "BS-HVAC": 2, "BS-FS": 2, "BS-EL": 2, "BS-PL": 2, "BS-DR": 2, "AS-IAS": 2, "AS-BHS": 2},
+  'AS-APM': {"AR-IW": 3, "ST-RF ST": 3, "ST-BD ST": 3, "ST-SS": 1, "UU-SW": 3, "UU-DR": 3, "UU-CLP": 3, "UU-AA": 3, "UU-PM": 3, "UU-CW": 3, "UU-TEL": 3, "UU-IR": 3, "UU-AFL": 3, "BS-HVAC": 2, "BS-FS": 2, "BS-EL": 2, "BS-PL": 2, "BS-DR": 2, "AS-IAS": 2, "AS-BHS": 2, "AS-APM": 2},
+  'DE': {"AR-EW": 2, "AR-IW": 2, "AR-FL": 3, "AR-CL": 2, "ST-BD ST": 1, "BS-HVAC": 1, "BS-FS": 1, "BS-EL": 1, "BS-PL": 1, "BS-DR": 1, "AS-IAS": 1, "AS-AFA&AFS": 1, "AS-BHS": 1, "AS-APM": 1, "DE": 3},
+};
+const PRIORITY_ORDER = ["AR", "AR-EW", "AR-IW", "AR-FL", "AR-CL", "ST", "ST-RF ST", "ST-BD ST", "ST-SS", "UU", "UU-SE", "UU-LT", "UU-TG", "UU-FW", "UU-SW", "UU-DR", "UU-CLP", "UU-AA", "UU-PM", "UU-CW", "UU-TEL", "UU-IR", "UU-AFL", "BS", "BS-HVAC", "BS-FS", "BS-EL", "BS-PL", "BS-DR", "CV", "CV-TP", "CV-SF", "CV-BG", "CV-RD", "CV-TS", "CV-TN", "AS", "AS-IAS", "AS-AFA&AFS", "AS-BHS", "AS-APM", "DE"];
+const PRIORITY_STYLE = {1: {name: '1st (Red)', color: '#ff0000', text: '#ffffff'}, 2: {name: '2nd (Orange)', color: '#ffc000', text: '#1f2937'},
+  3: {name: '3rd (Yellow)', color: '#ffff00', text: '#1f2937'}, 0: {name: 'Not in matrix', color: '#e5e7eb', text: '#334155'}};
+const normDisc = s => String(s || '').toUpperCase().replace(/\s+/g, ' ').replace(/\s*-\s*/g, '-').trim();
+const PRIORITY_INDEX = (() => { const m = new Map(); for (const [r, cs] of Object.entries(CLASH_PRIORITY)) for (const [c, v] of Object.entries(cs)) m.set(normDisc(r) + '|' + normDisc(c), v); return m; })();
+// The reference matrix is triangular: look up both orientations.
+const priorityOf = (a, b) => PRIORITY_INDEX.get(normDisc(a) + '|' + normDisc(b)) || PRIORITY_INDEX.get(normDisc(b) + '|' + normDisc(a)) || 0;
+const PRIORITY_RANK = new Map(PRIORITY_ORDER.map((k, i) => [normDisc(k), i]));
+/* ---------- Clash Matrix with Priority (App L layout) ----------
+   Fixed rows/columns in App L order. Only cells ticked in App L (= having a priority) show data;
+   blank App L cells never show data, even if such clashes exist. A clash pair is placed in the App L
+   cell row×column, or column×row when App L defines the pair only in the other orientation. */
+function drawPriorityMatrix(SR) {
+  const rows = PRIORITY_ORDER, cols = PRIORITY_ORDER, ri = new Map(rows.map((r, i) => [normDisc(r), i]));
+  const cnt = new Map(); let skipped = 0;
+  for (const r of SR) {
+    const a = normDisc(r.d1), b = normDisc(r.d2);
+    let key = PRIORITY_INDEX.has(a + '|' + b) ? a + '|' + b : PRIORITY_INDEX.has(b + '|' + a) ? b + '|' + a : null;
+    if (!key) { skipped++; continue; }
+    cnt.set(key, (cnt.get(key) || 0) + 1);
+  }
+  const data = [];
+  for (const [key, pr] of PRIORITY_INDEX) {
+    const [a, b] = key.split('|'), v = cnt.get(key) || 0, st = PRIORITY_STYLE[pr];
+    data.push({value: [ri.get(b), ri.get(a), v, pr], itemStyle: {color: st.color, opacity: v ? 1 : 0.3},
+      label: {show: v > 0, color: st.text, fontWeight: pr === 1 ? 'bold' : 'normal'}});
+  }
+  const shown = SR.length - skipped;
+  $('mxPrioHint').textContent = `${fmt(shown)} of ${fmt(SR.length)} clashes fall in App L ticked cells; ${fmt(skipped)} are in blank cells or pairs not in App L and are not shown.`;
+  const ch = draw('mxPrio', {tooltip: {formatter: p => `${rows[p.value[1]]} × ${cols[p.value[0]]}<br><b>${fmt(p.value[2])}</b> clashes<br>Priority: ${PRIORITY_STYLE[p.value[3]].name}`},
+    toolbox: toolbox({dataZoom: {title: {zoom: 'Box Zoom', back: 'Undo Zoom'}}}),
+    grid: grid({top: 118, bottom: 44, left: 138, right: 40}),
+    xAxis: {type: 'category', data: cols, position: 'top', splitArea: {show: false}, axisLabel: {interval: 0, rotate: 60, fontSize: 11}},
+    yAxis: {type: 'category', data: rows, inverse: true, splitArea: {show: false}, axisLabel: {interval: 0, fontSize: 11, width: 92, overflow: 'truncate'}},
+    dataZoom: [
+      {type: 'slider', xAxisIndex: 0, bottom: 14, height: 14, showDetail: false, filterMode: 'filter', startValue: 0, endValue: Math.min(cols.length, MATRIX_WINDOW) - 1, brushSelect: false},
+      {type: 'slider', yAxisIndex: 0, right: 6, width: 14, showDetail: false, filterMode: 'filter', startValue: 0, endValue: Math.min(rows.length, MATRIX_WINDOW) - 1, brushSelect: false},
+      {type: 'inside', xAxisIndex: 0, filterMode: 'filter', zoomOnMouseWheel: 'ctrl', moveOnMouseWheel: false, moveOnMouseMove: true},
+      {type: 'inside', yAxisIndex: 0, filterMode: 'filter', zoomOnMouseWheel: 'ctrl', moveOnMouseWheel: false, moveOnMouseMove: true}],
+    series: [{type: 'heatmap', data, label: {show: true, fontSize: 11, formatter: p => p.value[2] ? fmt(p.value[2]) : ''},
+      itemStyle: {borderColor: '#94a3b8', borderWidth: 1},
+      emphasis: {itemStyle: {shadowBlur: 12, shadowColor: 'rgba(0,0,0,.45)', borderColor: '#0f172a', borderWidth: 2}}}]
+  }, {click: p => { if (!p.value[2]) return; const a = rows[p.value[1]], b = cols[p.value[0]];
+      // filter both orientations of the pair
+      S.F.d1 = new Set(uniq(SR.filter(r => [normDisc(r.d1), normDisc(r.d2)].sort().join('|') === [normDisc(a), normDisc(b)].sort().join('|')).map(r => r.d1)));
+      S.F.d2 = new Set(uniq(SR.filter(r => [normDisc(r.d1), normDisc(r.d2)].sort().join('|') === [normDisc(a), normDisc(b)].sort().join('|')).map(r => r.d2)));
+      syncFilters(); update(); toast(`Filtered ${a} × ${b}`); }});
+  return ch;
+}
 function pageMatrix() {
   const SR = snapRecords(S.cur);
-  if (!SR.length) { ['mxHeat', 'mxGraph', 'mxSun', 'mxPairStatus'].forEach(id => empty(id)); return; }
+  if (!SR.length) { ['mxHeat', 'mxPrio', 'mxGraph', 'mxSun', 'mxPairStatus'].forEach(id => empty(id)); return; }
   // App L Clash Matrix reference: AR, ST, UU, BS, CV, AS, DE, then other disciplines.
   // Sort sub-disciplines numerically (AR01, AR02, ..., ST01) rather than by clash count.
   const matrixGroups=['AR','ST','UU','BS','CV','AS','DE'];
@@ -864,6 +954,7 @@ function pageMatrix() {
       data: [...inv].map(([n, v], i) => ({name: n, value: v, symbolSize: 16 + 44 * Math.sqrt(v / mxN), itemStyle: {color: PALETTE[i % PALETTE.length]}})),
       links: [...edges].map(([k, v]) => { const [s, t] = k.split('\u0001'); return {source: s, target: t, value: v, lineStyle: {width: 1 + 11 * v / mxE}}; }),
       lineStyle: {color: 'source', curveness: .3, opacity: .55}}]});
+  drawPriorityMatrix(SR);
   drawMatrixSunburst(SR);
   const tp = sortedEntries(countBy(SR, 'pair')).slice(0, 25).map(e => e[0]), sts = orderStatus(uniq(SR.map(r => r.status))), ps = countBy(SR, r => r.pair + '\u0001' + r.status);
   draw('mxPairStatus', {tooltip: {trigger: 'axis', axisPointer: {type: 'shadow'}}, legend: legend(), grid: grid({top: 36}),
