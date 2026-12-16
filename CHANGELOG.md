@@ -5,6 +5,19 @@ All notable changes to the project, newest first. Version numbers follow the pac
 
 ---
 
+## v4.7.2 – 2026-12-16 · BS- / UU- prefixes ignored when matching
+### Changed
+- Clash Matrix with Priority: `BS-` and `UU-` are treated as big-discipline prefixes and ignored when a Clash Test
+  side is placed in the App L matrix. `HVAC`, `BS-HVAC` and `BS HVAC` all match BS-HVAC; `SE` matches UU-SE.
+- `DR` exists in both UU and BS: it is resolved by the other side of the pair (the ticked App L cell wins;
+  if both are ticked, the cell with both sides in the same big discipline is used, otherwise the first one).
+  The hint line reports how many clashes were ambiguous.
+- Exact names still match first; other prefixes (AR-, ST-, CV-, AS-, DE) are not ignored.
+- Click-to-filter selects every clash placed in the clicked cell. The original Clash Matrix is unchanged.
+
+## v4.7.1 – 2026-12-16 · Priority table verified
+- Checked against *Attachment E - Clash Matrix Rev.1.xlsx*; AS-AFA&AFS × CV-TS removed (not ticked).
+
 ## v4.7 – 2026-12-16 · Clash Matrix with Priority (separate chart)
 ### Added
 - **Clash Matrix with Priority** below the original Clash Matrix (Discipline Matrix page).
