@@ -797,7 +797,7 @@ function pageChange() {
 /* ================= 5. Discipline matrix ================= */
 const MATRIX_WINDOW = 30; // initial number of rows / columns shown in the Clash Matrix (zoom or drag the sliders to see more)
 /* ---------- Clash priority (App L - Clash Matrix v5.1a) ----------
-   1 = Red (1st priority), 2 = Orange (2nd), 3 = Yellow (3rd). Transcribed from the reference matrix; do not edit.
+   1 = Red (1st priority), 2 = Orange (2nd), 3 = Yellow (3rd). Verified against Attachment E - Clash Matrix Rev.1.xlsx (304 ticked cells); do not edit.
    Keys are "<group>-<sub-discipline>" exactly as parsed from Clash Test names (e.g. "AR-EW", "ST-RF ST"). */
 const CLASH_PRIORITY = {
   'AR-EW': {"AR-EW": 2},
@@ -832,7 +832,7 @@ const CLASH_PRIORITY = {
   'CV-TS': {"AR-EW": 3, "CV-TP": 3, "CV-SF": 3, "CV-BG": 3, "CV-RD": 3, "CV-TS": 3},
   'CV-TN': {"AR-EW": 3, "ST-SS": 1, "UU-SW": 2, "UU-DR": 2, "UU-CLP": 2, "UU-AA": 2, "UU-PM": 2, "UU-CW": 2, "UU-TEL": 2, "UU-IR": 2, "UU-AFL": 2, "CV-TP": 3, "CV-SF": 3, "CV-BG": 3, "CV-RD": 3, "CV-TS": 3, "CV-TN": 3},
   'AS-IAS': {"AR-IW": 3, "AR-FL": 3, "AR-CL": 2, "ST-RF ST": 3, "ST-BD ST": 3, "ST-SS": 3, "BS-HVAC": 2, "BS-FS": 2, "BS-EL": 2, "BS-PL": 2, "BS-DR": 2, "AS-IAS": 3},
-  'AS-AFA&AFS': {"ST-SS": 3, "UU-SW": 2, "UU-DR": 2, "UU-CLP": 2, "UU-AA": 2, "UU-PM": 2, "UU-CW": 2, "UU-TEL": 2, "UU-IR": 2, "UU-AFL": 2, "CV-TP": 2, "CV-SF": 2, "CV-BG": 2, "CV-RD": 2, "CV-TS": 2, "CV-TN": 2, "AS-AFA&AFS": 1},
+  'AS-AFA&AFS': {"ST-SS": 3, "UU-SW": 2, "UU-DR": 2, "UU-CLP": 2, "UU-AA": 2, "UU-PM": 2, "UU-CW": 2, "UU-TEL": 2, "UU-IR": 2, "UU-AFL": 2, "CV-TP": 2, "CV-SF": 2, "CV-BG": 2, "CV-RD": 2, "CV-TN": 2, "AS-AFA&AFS": 1},
   'AS-BHS': {"AR-IW": 2, "AR-FL": 3, "AR-CL": 3, "ST-RF ST": 3, "ST-BD ST": 3, "ST-SS": 1, "UU-SW": 3, "UU-DR": 3, "UU-CLP": 3, "UU-AA": 3, "UU-PM": 3, "UU-CW": 3, "UU-TEL": 3, "UU-IR": 3, "UU-AFL": 3, "BS-HVAC": 2, "BS-FS": 2, "BS-EL": 2, "BS-PL": 2, "BS-DR": 2, "AS-IAS": 2, "AS-BHS": 2},
   'AS-APM': {"AR-IW": 3, "ST-RF ST": 3, "ST-BD ST": 3, "ST-SS": 1, "UU-SW": 3, "UU-DR": 3, "UU-CLP": 3, "UU-AA": 3, "UU-PM": 3, "UU-CW": 3, "UU-TEL": 3, "UU-IR": 3, "UU-AFL": 3, "BS-HVAC": 2, "BS-FS": 2, "BS-EL": 2, "BS-PL": 2, "BS-DR": 2, "AS-IAS": 2, "AS-BHS": 2, "AS-APM": 2},
   'DE': {"AR-EW": 2, "AR-IW": 2, "AR-FL": 3, "AR-CL": 2, "ST-BD ST": 1, "BS-HVAC": 1, "BS-FS": 1, "BS-EL": 1, "BS-PL": 1, "BS-DR": 1, "AS-IAS": 1, "AS-AFA&AFS": 1, "AS-BHS": 1, "AS-APM": 1, "DE": 3},
