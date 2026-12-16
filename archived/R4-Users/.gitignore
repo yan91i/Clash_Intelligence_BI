@@ -1,0 +1,8 @@
+clash_data/
+.report_cache/
+__pycache__/
+*.pyc
+backup/
+users.json
+project_keys.json
+*.tmp
