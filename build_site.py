@@ -19,7 +19,7 @@ Usage:
 import argparse, gzip, hashlib, json, shutil, sys, datetime
 from pathlib import Path
 
-import access
+import access  # noqa
 import serve_bi as core   # parsing, Reviewed/Approved removal and .report_cache are shared with the LAN server
 
 ROOT = Path(__file__).resolve().parent
@@ -90,12 +90,16 @@ def build(omit_details=False, omit_xyz=False, public=False):
         if files:   # empty project folders are not shown on the site
             projects.append({"name": pname, "dir": pdir, "files": files})
 
-    levels = []
-    if core.LEVEL_CONFIG.exists():
-        try:
-            levels = json.loads(core.LEVEL_CONFIG.read_text(encoding="utf-8"))
-        except ValueError:
-            print("WARNING: level_config.json is not valid JSON - no levels published")
+    # Per-project level dataset (project_levels.json): {"C21W21": [{"name": "L1", "z": 0}, ...], ...}
+    # Each project's levels are stored inside its own manifest entry, so with sign-in they are
+    # only visible to users of that project (the entry is inside the user's encrypted envelope).
+    import project_levels
+    plevels = project_levels.load()
+    for p in projects:
+        p["levels"] = plevels.get(p["name"], [])
+        if p["levels"]:
+            print(f"  levels {p['name']}: {', '.join(l['name'] for l in p['levels'])}")
+    levels = []   # global levels are no longer used
     manifest = {"built": datetime.datetime.now().isoformat(timespec="seconds"),
                 "options": {"details": not omit_details, "xyz": not omit_xyz, "chunk": CHUNK},
                 "levels": levels, "projects": projects}

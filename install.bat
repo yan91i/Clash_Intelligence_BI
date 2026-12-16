@@ -15,7 +15,7 @@ if not errorlevel 1 (
 )
 %PY% -m pip install --user openpyxl cryptography
 if errorlevel 1 (
-  echo ERROR: installation failed.
+  echo ERROR: openpyxl installation failed.
   pause
   exit /b 1
 )

@@ -11,7 +11,7 @@ Manage Clash Intelligence accounts and project access (users.json, kept on this 
   python manage_users.py projects                       (project folder names in clash_data)
 
 Project names are the folder names under clash_data (e.g. C21W21).
-Changes reach the website after the next publish.bat (or start_server.bat).
+Changes reach the website after the next publish.bat.
 Running without arguments opens a simple menu.
 """
 import getpass, sys

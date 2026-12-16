@@ -46,6 +46,11 @@ function normStatus(s) { s = esc(s).trim(); if (!s) return 'Unknown'; return STA
 const isOpen = s => s === 'New' || s === 'Active';
 const isClosed = s => s === 'Resolved';
 // Reviewed and Approved results are discarded by the server and never reach the dashboard.
+// Navisworks test names may start with a code such as "AR02AR02 " (discipline code + number, twice).
+// That prefix is dropped everywhere the Test name is shown, filtered or split into disciplines.
+function stripTestPrefix(t) {
+  return String(t || '').trim().replace(/^[A-Za-z]{2}\d{2}[A-Za-z]{2}\d{2}\s+/, '') || String(t || '').trim();
+}
 function splitTest(t) {
   // Exact " vs " delimiter (case-insensitive), retaining the full original test name.
   const m = /^(.+?)\s+vs\s+(.+?)(?:\s+\([A-Za-z]\))?$/i.exec(String(t || '').trim());
@@ -82,14 +87,20 @@ function assignLevels() {
   if (S.F.levelZ) for (const v of [...S.F.levelZ])
     if (!S.records.some(r => r.levelZ === v)) S.F.levelZ.delete(v);
 }
-const LEVEL_KEY = 'clashbi.levels';
+// Levels are defined per project: published levels come from project_levels.json (via the manifest);
+// a browser may keep its own draft per project (localStorage key clashbi.levels.<project>).
+const LEVEL_KEY_PREFIX = 'clashbi.levels.';
+const levelKey = () => LEVEL_KEY_PREFIX + (selectedProject || '');
+const publishedLevels = () => { const p = projectInfo(selectedProject); return (p && Array.isArray(p.levels)) ? p.levels : []; };
 async function fetchLevels() {
   if (!manifest) await loadManifest();
-  let levels = manifest.levels || [], local = null;
-  try { local = JSON.parse(localStorage.getItem(LEVEL_KEY) || 'null'); } catch { local = null; }
+  let levels = publishedLevels(), local = null;
+  try { local = JSON.parse(localStorage.getItem(levelKey()) || 'null'); } catch { local = null; }
   if (Array.isArray(local)) levels = local;
   configuredLevels = levels.slice().sort((a,b)=>a.z-b.z);
-  const lm = $('levelMessage'); if (lm) lm.textContent = Array.isArray(local) ? 'Using levels saved in this browser (not the published settings).' : '';
+  const lm = $('levelMessage');
+  if (lm) lm.textContent = Array.isArray(local) ? `Using a draft saved in this browser for ${selectedProject} (not the published levels).` : (levels.length ? `Published levels for ${selectedProject}.` : `No levels defined for ${selectedProject} yet.`);
+  const t = $('levelProjectName'); if (t) t.textContent = selectedProject || '—';
   assignLevels(); drawLevelEditor();
 }
 function drawLevelEditor() {
@@ -118,11 +129,14 @@ async function saveLevels() {
     names.add(r.name.toLowerCase());elev.add(r.z);
   }
   rows.sort((a,b)=>a.z-b.z);
-  localStorage.setItem(LEVEL_KEY, JSON.stringify(rows));
+  if (!selectedProject) throw new Error('Select a project first');
+  localStorage.setItem(levelKey(), JSON.stringify(rows));
   configuredLevels=rows;assignLevels();drawLevelEditor();syncFilters();update();
-  const url=URL.createObjectURL(new Blob([JSON.stringify(rows,null,2)],{type:'application/json'}));
-  const a=document.createElement('a');a.href=url;a.download='level_config.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
-  $('levelMessage').textContent='Saved in this browser. To share with everyone, copy the downloaded level_config.json into the project folder and run publish.bat.';
+  // Download this project's entry for the shared dataset project_levels.json
+  const entry={[selectedProject]:rows};
+  const url=URL.createObjectURL(new Blob([JSON.stringify(entry,null,2)],{type:'application/json'}));
+  const a=document.createElement('a');a.href=url;a.download='levels_'+selectedProject.replace(/[^A-Za-z0-9_-]/g,'_')+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
+  $('levelMessage').textContent=`Draft saved in this browser for ${selectedProject}. To publish for everyone: python project_levels.py import <downloaded file>, then publish.bat.`;
 }
 /* ---------- static data layer (GitHub Pages: no server, files under data/) ---------- */
 const DATA_ROOT = 'data/';
@@ -203,12 +217,13 @@ function normalize(reports) {
   reports.forEach((rep, fi) => {
     const c = rep.compact; if (!c) return;
     const D = c.dict, C = c.code, N = c.num, n = C.key.length;
-    const split = D.test.map(t => splitTest(t));
+    const testName = D.test.map(stripTestPrefix);
+    const split = testName.map(t => splitTest(t));
     const statusN = D.status.map(normStatus);
     const afterColon = D.grid.map(gl => gl.includes(':') ? gl.split(':').pop().trim() : '');
     const gridLevelOf = D.grid.map((gl, k) => gl ? (afterColon[k] || gl) : 'Unknown');
     for (let i = 0; i < n; i++) {
-      const ti = C.test[i], test = D.test[ti], [a, b] = split[ti];
+      const ti = C.test[i], test = testName[ti], [a, b] = split[ti];
       const d1 = a !== 'Unknown' ? disciplineFromSide(a) : (D.d1[C.d1[i]] || 'Unknown');
       const d2 = b !== 'Unknown' ? disciplineFromSide(b) : (D.d2[C.d2[i]] || 'Unknown');
       const key = D.key[C.key[i]], ug = C.ungroupGuid[i] === -1 ? key : D.ungroupGuid[C.ungroupGuid[i]];
@@ -1341,7 +1356,7 @@ function initControls() {
   $('addLevel').addEventListener('click',()=>addLevelRow());
   $('clearLevels').addEventListener('click',()=>{$('levelRows').replaceChildren();$('levelMessage').textContent='Click Save to confirm clearing all levels.'});
   $('saveLevels').addEventListener('click',()=>saveLevels().catch(e=>{$('levelMessage').textContent=e.message}));
-  $('resetLevels').addEventListener('click',async()=>{localStorage.removeItem(LEVEL_KEY);await fetchLevels();syncFilters();update();$('levelMessage').textContent='Using the published level settings.';});
+  $('resetLevels').addEventListener('click',async()=>{localStorage.removeItem(levelKey());await fetchLevels();syncFilters();update();$('levelMessage').textContent='Using the published level settings.';});
   for (const d of FILTER_DIMS.filter(d=>d!=='gridLevel')) MS[d] = new MultiSelect($('msHost'), DIMS[d], S.F[d], () => { syncFilters(); update(); });
   cmpDatesMS = new MultiSelect($('cmpDatesHost'), 'Comparison Dates (Multi-select)', S.cmp.dates, () => renderPage('compare'));
   cmpTestsMS = new MultiSelect($('cmpTestsHost'), 'Clash Tests (Multi-select)', S.cmp.tests, () => renderPage('compare'));

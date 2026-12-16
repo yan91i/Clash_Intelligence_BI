@@ -71,7 +71,7 @@ def save_keys(keys):
 
 def encrypt_file_bytes(data, key):
     # Deterministic IV (HMAC of content): identical data -> identical file, so unchanged reports
-    # do not create new git commits. Acceptable here because each (key, content) pair is unique.
+    # do not create new git commits.
     iv = hmac.new(key, data, hashlib.sha256).digest()[:12]
     return MAGIC + iv + AESGCM(key).encrypt(iv, data, None)
 

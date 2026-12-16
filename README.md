@@ -28,42 +28,30 @@
 - Clash Matrix is zoomable: drag the sliders (bottom / right), use Box Zoom in the toolbox, or Ctrl + mouse wheel; drag to pan. Starts with the first 30 × 30 disciplines.
 - Overview > Clash Severity shows Open (New + Active) clashes only and ignores the sidebar filters (follows the Snapshot selector).
 
-## v4.3 – Sign-in and per-user projects on GitHub Pages
+## v4.4
+- **Sign-in on GitHub Pages** with per-user project access (encryption-based, no server). See `SIGN_IN_README.md`.
+  Accounts: `manage_users.bat`. Then `publish.bat` as before. Back up `users.json` and `project_keys.json`.
+- **Clash Test names**: a leading code of 2 letters + 2 digits, twice (e.g. `AR02AR02 `) is removed,
+  so `AR02AR02 AR-EW VS AR-EW` is shown as `AR-EW VS AR-EW` and split into Clash 1 `AR-EW` / Clash 2 `AR-EW`.
+  Other names (e.g. `Steel frame 3D CAD vs New Work`) are unchanged. Keyword search still matches the original name.
+- **Troubleshooting**: if the GitHub Pages site does not open, run `check_pages.bat` - it prints a fix for each problem found.
 
-Sign-in and per-user projects now work on GitHub Pages, and you still publish and update with **publish.bat** as before.
-Full instructions are in `SIGN_IN_README.md`.
+## v4.5 – Levels per project
+Level settings (Definitions > Level Elevations) now apply to **one project only**. They are stored in the dataset
+**`project_levels.json`** on the admin PC and published by `publish.bat`:
 
-### How it works without a server
-GitHub Pages can't run server code, so access is controlled by **encryption**:
-- **Projects are locked:** each project's data is encrypted before it's pushed.
-- **Passwords are keys:** each account's password can only unlock the projects assigned to it.
-- **Nothing readable is public:** the published `manifest.json` contains no project names or usernames, only encrypted data.
+```json
+{ "C21W21": [{"name": "B1", "z": -5}, {"name": "GF", "z": 0}, {"name": "1F", "z": 6}],
+  "C20W03": [{"name": "Level 1", "z": 7.85}] }
+```
 
-Anyone can download the files, but without a valid account they can't read them. This is appropriate for low-sensitivity data.
-
-### Workflow
-| Task | What to do |
+| Task | How |
 |---|---|
-| **First time** | Run `install.bat` (it now also installs `cryptography`), then add accounts with `manage_users.bat` |
-| **New reports** | Copy into `clash_data\<Project>\`, then run `publish.bat` (same as before) |
-| **Add a user or change projects** | `manage_users.bat`, then `publish.bat` |
+| See all project levels | `python project_levels.py list` |
+| Set a project's levels | `python project_levels.py set C21W21 "B1=-5" "GF=0" "1F=6"` (replaces that project's list) |
+| Clear a project | `python project_levels.py clear C21W21` |
+| From the web page | Definitions > edit > **Save Levels** -> downloads `levels_<project>.json` -> `python project_levels.py import levels_<project>.json` |
 
-There is no registration: accounts exist only in `users.json` on the admin PC.
-For example, `python manage_users.py add alice C21W21` asks for a password and gives alice access to C21W21.
-Use `*` for all projects. The tool also supports `grant`, `revoke`, `passwd`, `disable` and `remove`.
-
-### Test results
-Tested with 2 projects and 2 accounts, served from a sub-path the same way GitHub Pages does:
-- **Wrong credentials:** a wrong password and an unknown username both show "Incorrect username or password."
-- **Separate access:** alice only sees C21W21, and the username isn't case-sensitive. Her encrypted envelope contains only the C21W21 key. yang sees both projects.
-- **Dashboard:** after sign-in, charts, Details, search and every page work normally, with no errors.
-- **Session:** refreshing the page keeps you signed in. **Sign out** returns to the sign-in screen. A Sign out button is also in the project selection dialog, because the dialog covers the header.
-- **Nothing exposed:** no project names, clash names or Test names appear anywhere in the published files.
-- **Clean updates:** re-running `publish.bat` with unchanged reports leaves the data files identical, so git doesn't commit unnecessary changes.
-
-### Things to know
-- **Back up two files on the admin PC:** `users.json` and `project_keys.json`. Neither is uploaded. If `project_keys.json` is lost, the next publish just creates new keys and nothing breaks.
-- **Changes need a publish:** revoking a project or disabling a user only takes effect after the next `publish.bat`. Data someone has already downloaded can't be taken back.
-- **Use the GitHub Pages link:** sign-in needs https or `localhost`. If a colleague opens `start_server.bat`'s `http://PC-IP:8080` address, they see a message asking them to use the GitHub Pages link instead.
-- **Use 8+ character passwords:** the encrypted manifest is public, so a weak password could be guessed offline. Each guess is slowed down, but longer passwords are much safer.
-- **Old behaviour:** `publish.bat --public` publishes without sign-in, so everyone sees every project, as in v4.1.
+Then run `publish.bat`. With sign-in, a project's levels are inside the encrypted data, so only users of that project see them.
+"Save Levels" in the browser keeps a draft for that project only; "Use Published Levels" discards the draft.
+The old global `level_config.json` is no longer used - copy its levels into the right project with `set`.
