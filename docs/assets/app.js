@@ -46,6 +46,11 @@ function normStatus(s) { s = esc(s).trim(); if (!s) return 'Unknown'; return STA
 const isOpen = s => s === 'New' || s === 'Active';
 const isClosed = s => s === 'Resolved';
 // Reviewed and Approved results are discarded by the server and never reach the dashboard.
+// Navisworks test names may start with a code such as "AR02AR02 " (discipline code + number, twice).
+// That prefix is dropped everywhere the Test name is shown, filtered or split into disciplines.
+function stripTestPrefix(t) {
+  return String(t || '').trim().replace(/^[A-Za-z]{2}\d{2}[A-Za-z]{2}\d{2}\s+/, '') || String(t || '').trim();
+}
 function splitTest(t) {
   // Exact " vs " delimiter (case-insensitive), retaining the full original test name.
   const m = /^(.+?)\s+vs\s+(.+?)(?:\s+\([A-Za-z]\))?$/i.exec(String(t || '').trim());
@@ -203,12 +208,13 @@ function normalize(reports) {
   reports.forEach((rep, fi) => {
     const c = rep.compact; if (!c) return;
     const D = c.dict, C = c.code, N = c.num, n = C.key.length;
-    const split = D.test.map(t => splitTest(t));
+    const testName = D.test.map(stripTestPrefix);
+    const split = testName.map(t => splitTest(t));
     const statusN = D.status.map(normStatus);
     const afterColon = D.grid.map(gl => gl.includes(':') ? gl.split(':').pop().trim() : '');
     const gridLevelOf = D.grid.map((gl, k) => gl ? (afterColon[k] || gl) : 'Unknown');
     for (let i = 0; i < n; i++) {
-      const ti = C.test[i], test = D.test[ti], [a, b] = split[ti];
+      const ti = C.test[i], test = testName[ti], [a, b] = split[ti];
       const d1 = a !== 'Unknown' ? disciplineFromSide(a) : (D.d1[C.d1[i]] || 'Unknown');
       const d2 = b !== 'Unknown' ? disciplineFromSide(b) : (D.d2[C.d2[i]] || 'Unknown');
       const key = D.key[C.key[i]], ug = C.ungroupGuid[i] === -1 ? key : D.ungroupGuid[C.ungroupGuid[i]];
